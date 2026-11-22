@@ -17,6 +17,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, withAuthError } from '@/lib/auth/server-auth';
 import { recordWithdrawal } from '@/lib/services/capital-service';
 import type { RecordWithdrawalInput, StrategyBucket } from '@/types/capital';
+import { isValidWithdrawalAmount } from '@/lib/capital/withdrawal';
 
 export const POST = withAuthError(async (req: NextRequest) => {
   const ctx = await requireAdmin();
@@ -35,7 +36,7 @@ export const POST = withAuthError(async (req: NextRequest) => {
   } = body;
 
   // Validate required fields
-  if (!portfolioOwnerId || !withdrawalType || !amount || !txDate) {
+  if (!portfolioOwnerId || !withdrawalType || amount === undefined || amount === null || !txDate) {
     return NextResponse.json(
       { error: 'Missing required fields: portfolioOwnerId, withdrawalType, amount, txDate' },
       { status: 400 }
@@ -51,8 +52,11 @@ export const POST = withAuthError(async (req: NextRequest) => {
     return NextResponse.json({ error: 'withdrawalType must be PROFIT or CAPITAL' }, { status: 400 });
   }
 
-  if (typeof amount !== 'number' || amount <= 0) {
-    return NextResponse.json({ error: 'amount must be a positive number' }, { status: 400 });
+  if (typeof amount !== 'number' || !isValidWithdrawalAmount(amount)) {
+    return NextResponse.json(
+      { error: 'amount must be at least ₹0.01 and use no more than two decimal places' },
+      { status: 400 }
+    );
   }
 
   if (overrideCapitalLimit && !overrideReason) {

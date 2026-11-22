@@ -247,6 +247,9 @@ export function CapitalCards({
                       {formatINR(owner.allTimeProfit)}
                     </span>
                   </div>
+                  <p className="text-[10px] text-[var(--muted)]">
+                    Net of closed-trade losses and charges; excludes open P&amp;L
+                  </p>
                   <div className="flex items-center justify-between text-[11px] text-[var(--muted)] pt-1 border-t border-[var(--border)] mt-1">
                     <span>Additional Capital Added: {formatINR(owner.additionalCapital)}</span>
                     <span>Capital Withdrawn: {formatINR(owner.capitalWithdrawn)}</span>

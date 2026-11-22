@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getWeeklyPresetsIST } from '@/lib/calculations/weekly-calendar';
-import { formatDate } from '@/lib/utils';
+import { formatDate, formatINR } from '@/lib/utils';
 import type { WeeklyTradingReportJSON, ReportTradeItem } from '@/types/weekly-report';
 
 interface PersonOption {
@@ -230,7 +230,7 @@ ${JSON.stringify(report, null, 2)}`;
   }
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
+    <div className="mx-auto w-full min-w-0 max-w-7xl overflow-x-clip space-y-6 p-3 sm:p-6 lg:p-8">
       {/* Page Title & Subtitle */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[var(--border)] pb-6">
         <div>
@@ -239,7 +239,7 @@ ${JSON.stringify(report, null, 2)}`;
               <FileBarChart className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-2xl font-bold tracking-tight text-[var(--foreground)]">
+              <h1 className="text-xl font-bold tracking-tight text-[var(--foreground)] sm:text-2xl">
                 Weekly Trading Reports
               </h1>
               <p className="text-xs sm:text-sm text-[var(--muted)] mt-0.5">
@@ -429,9 +429,9 @@ ${JSON.stringify(report, null, 2)}`;
       ) : (
         <div className="space-y-6">
           {/* Key KPI Overview Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-6">
             {/* Net Realized P&L */}
-            <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs">
+            <div className="min-w-0 p-3 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs sm:p-4">
               <div className="flex items-center justify-between text-[var(--muted)] mb-1">
                 <span className="text-[11px] font-medium">Net Realized P&L</span>
                 {report.summary.net_realized_pnl >= 0 ? (
@@ -441,7 +441,7 @@ ${JSON.stringify(report, null, 2)}`;
                 )}
               </div>
               <div
-                className={`text-lg sm:text-xl font-bold tracking-tight ${
+                className={`min-w-0 text-base sm:text-xl font-bold tracking-tight [overflow-wrap:anywhere] ${
                   report.summary.net_realized_pnl >= 0 ? 'text-emerald-500' : 'text-rose-500'
                 }`}
               >
@@ -457,11 +457,11 @@ ${JSON.stringify(report, null, 2)}`;
             </div>
 
             {/* Total Charges */}
-            <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs">
+            <div className="min-w-0 p-3 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs sm:p-4">
               <div className="text-[11px] font-medium text-[var(--muted)] mb-1">
                 Total Charges
               </div>
-              <div className="text-lg sm:text-xl font-bold tracking-tight text-[var(--foreground)]">
+              <div className="min-w-0 text-base sm:text-xl font-bold tracking-tight [overflow-wrap:anywhere] text-[var(--foreground)]">
                 ₹{report.summary.total_charges.toFixed(2)}
               </div>
               <div className="text-[10px] text-[var(--muted)] mt-1 truncate">
@@ -470,11 +470,11 @@ ${JSON.stringify(report, null, 2)}`;
             </div>
 
             {/* Win Rate */}
-            <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs">
+            <div className="min-w-0 p-3 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs sm:p-4">
               <div className="text-[11px] font-medium text-[var(--muted)] mb-1">
                 Win Rate
               </div>
-              <div className="text-lg sm:text-xl font-bold tracking-tight text-[var(--foreground)]">
+              <div className="min-w-0 text-base sm:text-xl font-bold tracking-tight [overflow-wrap:anywhere] text-[var(--foreground)]">
                 {report.summary.win_rate !== null
                   ? `${report.summary.win_rate.toFixed(1)}%`
                   : 'N/A'}
@@ -485,11 +485,11 @@ ${JSON.stringify(report, null, 2)}`;
             </div>
 
             {/* Profit Factor */}
-            <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs">
+            <div className="min-w-0 p-3 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs sm:p-4">
               <div className="text-[11px] font-medium text-[var(--muted)] mb-1">
                 Profit Factor
               </div>
-              <div className="text-lg sm:text-xl font-bold tracking-tight text-[var(--foreground)]">
+              <div className="min-w-0 text-base sm:text-xl font-bold tracking-tight [overflow-wrap:anywhere] text-[var(--foreground)]">
                 {report.summary.profit_factor !== null
                   ? report.summary.profit_factor.toFixed(2)
                   : 'N/A'}
@@ -505,7 +505,7 @@ ${JSON.stringify(report, null, 2)}`;
                 Expectancy / Trade
               </div>
               <div
-                className={`text-lg sm:text-xl font-bold tracking-tight ${
+                className={`min-w-0 text-base sm:text-xl font-bold tracking-tight [overflow-wrap:anywhere] ${
                   (report.summary.expectancy ?? 0) >= 0 ? 'text-emerald-500' : 'text-rose-500'
                 }`}
               >
@@ -519,11 +519,11 @@ ${JSON.stringify(report, null, 2)}`;
             </div>
 
             {/* Open Risk & Protected Profit */}
-            <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs">
+            <div className="min-w-0 p-3 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs sm:p-4">
               <div className="text-[11px] font-medium text-[var(--muted)] mb-1">
                 Open Risk / Protected
               </div>
-              <div className="text-lg sm:text-xl font-bold tracking-tight text-[var(--foreground)]">
+              <div className="min-w-0 text-base sm:text-xl font-bold tracking-tight [overflow-wrap:anywhere] text-[var(--foreground)]">
                 ₹{report.portfolio_risk.current_open_risk_rupees.toFixed(0)}
               </div>
               <div className="text-[10px] text-emerald-500 font-medium mt-1 truncate">
@@ -533,7 +533,7 @@ ${JSON.stringify(report, null, 2)}`;
           </div>
 
           {/* Navigation Tabs */}
-          <div className="flex items-center gap-1 border-b border-[var(--border)] overflow-x-auto pb-1 text-xs">
+          <div className="flex w-full min-w-0 max-w-full items-center gap-1 border-b border-[var(--border)] overflow-x-auto overscroll-x-contain pb-1 text-xs">
             {[
               { id: 'summary', label: 'Summary Overview', icon: FileBarChart },
               { id: 'intraday', label: `Intraday MIS (${report.intraday.summary.total_trades})`, icon: Zap },
@@ -867,7 +867,7 @@ ${JSON.stringify(report, null, 2)}`;
           {/* TAB 4: TRADE LEDGER */}
           {activeTab === 'trades' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <h3 className="text-sm font-bold text-[var(--foreground)]">
                   Trade Ledger ({report.trades.length} trades with weekly activity)
                 </h3>
@@ -876,7 +876,7 @@ ${JSON.stringify(report, null, 2)}`;
                 </span>
               </div>
 
-              <div className="space-y-3">
+              <div className="min-w-0 space-y-3">
                 {report.trades.length === 0 ? (
                   <div className="p-8 text-center text-xs text-[var(--muted)] bg-[var(--card)] rounded-xl border border-[var(--border)]">
                     No trades match the selected weekly period and filter criteria.
@@ -885,18 +885,26 @@ ${JSON.stringify(report, null, 2)}`;
                   report.trades.map((trade: ReportTradeItem) => {
                     const isExpanded = expandedTradeId === trade.trade_id;
                     const netPnl = trade.net_realized_pnl;
+                    const milestones = [
+                      { label: 'M1', target: trade.milestone1_target, trailingSl: trade.milestone1_trailing_sl },
+                      { label: 'M2', target: trade.milestone2_target, trailingSl: trade.milestone2_trailing_sl },
+                      { label: 'M3', target: trade.milestone3_target, trailingSl: trade.milestone3_trailing_sl },
+                    ];
+                    const hasMilestoneData = milestones.some(
+                      (milestone) => milestone.target != null || milestone.trailingSl != null
+                    );
 
                     return (
                       <div
                         key={trade.trade_id}
-                        className="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-hidden shadow-xs transition-all"
+                        className="min-w-0 rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-hidden shadow-xs transition-all"
                       >
                         {/* Trade Row Header */}
                         <div
                           onClick={() => setExpandedTradeId(isExpanded ? null : trade.trade_id)}
-                          className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer hover:bg-[var(--border)]/15 select-none"
+                          className="flex min-w-0 cursor-pointer select-none flex-col justify-between gap-3 p-3.5 hover:bg-[var(--border)]/15 sm:flex-row sm:items-center sm:p-4"
                         >
-                          <div className="flex items-center gap-3">
+                          <div className="flex min-w-0 items-start gap-3">
                             <span
                               className={`px-2 py-0.5 rounded text-[11px] font-bold ${
                                 trade.direction === 'LONG'
@@ -906,8 +914,8 @@ ${JSON.stringify(report, null, 2)}`;
                             >
                               {trade.direction}
                             </span>
-                            <div>
-                              <div className="flex items-center gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <span className="font-bold text-sm text-[var(--foreground)]">{trade.symbol}</span>
                                 <span className="text-[10px] text-[var(--muted)] px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)]">
                                   {trade.exchange}
@@ -915,7 +923,7 @@ ${JSON.stringify(report, null, 2)}`;
                                 <span className="text-[10px] text-[var(--muted)] px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)]">
                                   {trade.trade_type}
                                 </span>
-                                <span className="text-[10px] text-[var(--muted)]">
+                                <span className="min-w-0 break-words text-[10px] text-[var(--muted)]">
                                   {trade.portfolio_owner} • {trade.broker}
                                 </span>
                               </div>
@@ -950,9 +958,28 @@ ${JSON.stringify(report, null, 2)}`;
                           </div>
                         </div>
 
+                        {hasMilestoneData && (
+                          <div className="flex flex-wrap gap-1.5 px-3.5 pb-3 sm:px-4">
+                            {milestones.map((milestone) => (
+                              <React.Fragment key={milestone.label}>
+                                {milestone.target != null && (
+                                  <span className="whitespace-nowrap rounded-lg border border-purple-500/30 bg-purple-500/10 px-2 py-1 font-mono text-[10px] font-semibold text-purple-400">
+                                    {milestone.label} {formatINR(milestone.target)}
+                                  </span>
+                                )}
+                                {milestone.trailingSl != null && (
+                                  <span className="whitespace-nowrap rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 font-mono text-[10px] font-semibold text-rose-400">
+                                    SL{milestone.label.slice(1)} {formatINR(milestone.trailingSl)}
+                                  </span>
+                                )}
+                              </React.Fragment>
+                            ))}
+                          </div>
+                        )}
+
                         {/* Expanded Details */}
                         {isExpanded && (
-                          <div className="p-4 bg-[var(--background)]/60 border-t border-[var(--border)] space-y-4 text-xs">
+                          <div className="min-w-0 space-y-4 border-t border-[var(--border)] bg-[var(--background)]/60 p-3 text-xs sm:p-4">
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                               <div>
                                 <span className="text-[var(--muted)] block text-[10px]">Initial Stop Loss</span>
@@ -1208,8 +1235,8 @@ ${JSON.stringify(report, null, 2)}`;
                 </div>
               </div>
 
-              <div className="p-4 rounded-2xl bg-[var(--background)] border border-[var(--border)] font-mono text-[11px] overflow-x-auto max-h-[600px] leading-relaxed text-[var(--foreground)]">
-                <pre>{JSON.stringify(report, null, 2)}</pre>
+              <div className="w-full min-w-0 max-w-full rounded-2xl border border-[var(--border)] bg-[var(--background)] p-3 font-mono text-[11px] leading-relaxed text-[var(--foreground)] overflow-x-auto overscroll-x-contain max-h-[600px] sm:p-4">
+                <pre className="min-w-max">{JSON.stringify(report, null, 2)}</pre>
               </div>
             </div>
           )}

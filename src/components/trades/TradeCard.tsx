@@ -125,18 +125,18 @@ export function TradeCard({ trade, onDelete }: TradeCardProps) {
           </div>
 
           {hasMilestonePlan && (
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3 sm:gap-2">
               {milestones.map((milestone) => (
-                <div key={milestone.label} className="min-w-0 rounded-lg bg-[var(--card)] px-2 py-1.5">
+                <div key={milestone.label} className="min-w-0 rounded-lg bg-[var(--card)] px-2 py-1.5 sm:px-1.5">
                   <span className="block text-[9px] font-semibold text-[var(--muted)]">
                     {milestone.label}
                   </span>
-                  <span className="block truncate font-mono text-[11px] font-bold text-[var(--foreground)]">
+                  <span className="block whitespace-nowrap font-mono text-[10px] font-bold text-[var(--foreground)] sm:text-[9px]">
                     {milestone.target != null ? formatINR(milestone.target) : '—'}
                   </span>
                   {milestone.trailingSl != null && (
-                    <span className="block truncate font-mono text-[9px] text-rose-500">
-                      Trail {formatINR(milestone.trailingSl)}
+                    <span className="block whitespace-nowrap font-mono text-[10px] text-rose-500 sm:text-[9px]">
+                      SL{milestone.label.slice(1)} {formatINR(milestone.trailingSl)}
                     </span>
                   )}
                 </div>

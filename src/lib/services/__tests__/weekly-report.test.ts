@@ -59,6 +59,11 @@ describe('TradeVault — Weekly Trading Reports Suite (14 Scenarios)', () => {
           let currentTrades = [...trades];
           const queryBuilder: any = {
             select: vi.fn().mockReturnThis(),
+            order: vi.fn().mockReturnThis(),
+            range: vi.fn().mockImplementation((from: number, to: number) => {
+              currentTrades = currentTrades.slice(from, to + 1);
+              return queryBuilder;
+            }),
             eq: vi.fn().mockImplementation((column: string, val: any) => {
               if (column === 'household_id') {
                 currentTrades = currentTrades.filter((t) => t.household_id === val);
@@ -494,6 +499,138 @@ describe('TradeVault — Weekly Trading Reports Suite (14 Scenarios)', () => {
     });
 
     expect(report.weekly_activity.partial_exits_this_week).toBe(1);
+    expect(report.trades[0]).toMatchObject({
+      quantity_entered: 40,
+      quantity_exited: 20,
+      remaining_quantity: 20,
+    });
+    expect(report.trades[0].executions[1]).toMatchObject({
+      id: 'ex-2',
+      trade_id: 't-partial',
+      execution_type: 'EXIT',
+      quantity: 20,
+      created_at: '2026-11-04T11:00:00+05:30',
+    });
+  });
+
+  it('paginates report trades so records beyond the API page cap are exported', async () => {
+    const trades = Array.from({ length: 1003 }, (_, index) => ({
+      id: `t-page-${String(index).padStart(4, '0')}`,
+      household_id: householdId,
+      portfolio_owner_id: husbandId,
+      broker_id: kiteBrokerId,
+      symbol: `SYM${index}`,
+      exchange: 'NSE',
+      trade_type: 'INTRADAY',
+      direction: 'LONG',
+      quantity: 1,
+      entry_price: 100,
+      exit_price: 101,
+      entry_at: '2026-11-03T10:00:00+05:30',
+      exit_at: '2026-11-03T11:00:00+05:30',
+      initial_stop_loss: 99,
+      current_stop_loss: 99,
+      gross_pnl: 1,
+      total_charges: 0,
+      net_pnl: 1,
+      status: 'CLOSED',
+      stop_loss_history: [],
+      trade_executions: [],
+    }));
+    const supabase = createMockSupabase(trades);
+
+    const report = await generateWeeklyTradingReport({
+      householdId,
+      startDate: '2026-11-02',
+      endDate: '2026-11-06',
+      filters: defaultFilters,
+      supabase,
+    });
+
+    expect(report.trades).toHaveLength(1003);
+    expect(report.summary.total_trades).toBe(1003);
+    expect(report.trades[1002].trade_id).toBe('t-page-1002');
+    const tradeQueries = (vi.mocked(supabase.from).mock.calls as unknown[][])
+      .filter((call) => call[0] === 'trades');
+    expect(tradeQueries).toHaveLength(3);
+  });
+
+  it('exports the stored milestone, trailing-stop, risk, charge, and audit fields', async () => {
+    const trades = [{
+      id: 't-complete-export',
+      household_id: householdId,
+      portfolio_owner_id: husbandId,
+      broker_id: kiteBrokerId,
+      symbol: 'TCS',
+      exchange: 'NSE',
+      trade_type: 'DELIVERY',
+      direction: 'LONG',
+      quantity: 10,
+      entry_price: 1000.25,
+      entry_at: '2026-11-03T10:00:00+05:30',
+      initial_stop_loss: 980.25,
+      current_stop_loss: 1010.25,
+      current_trailing_sl: 1010.25,
+      planned_target: 1060.25,
+      planned_rr: 3,
+      r1_price: 1020.25,
+      r2_price: 1040.25,
+      r3_price: 1060.25,
+      initial_risk_per_share: 20,
+      initial_risk_rupees: 200,
+      initial_risk_pct: 2,
+      gross_r_multiple: 0.5,
+      realized_r_multiple: 0.4,
+      max_adverse_excursion: 12,
+      max_favorable_excursion: 18,
+      milestone1_target: 1020.25,
+      milestone1_status: 'REACHED',
+      milestone1_trailing_sl: 1005.25,
+      milestone2_target: 1040.25,
+      milestone2_status: 'PENDING',
+      milestone2_trailing_sl: 1020.25,
+      milestone3_target: 1060.25,
+      milestone3_status: 'PENDING',
+      milestone3_trailing_sl: 1040.25,
+      last_reached_milestone: 'M1',
+      milestones_updated_at: '2026-11-04T10:00:00+05:30',
+      charges_breakdown: { brokerage: 2, taxes: 3 },
+      calculation_status: 'CALCULATED',
+      created_at: '2026-11-03T10:00:00+05:30',
+      updated_at: '2026-11-04T10:00:00+05:30',
+      status: 'OPEN',
+      stop_loss_history: [],
+      trade_executions: [],
+    }];
+    const report = await generateWeeklyTradingReport({
+      householdId,
+      startDate: '2026-11-02',
+      endDate: '2026-11-06',
+      filters: defaultFilters,
+      supabase: createMockSupabase(trades),
+    });
+    const exportedTrade = JSON.parse(JSON.stringify(report.trades[0]));
+
+    expect(exportedTrade).toMatchObject({
+      current_trailing_sl: 1010.25,
+      initial_risk_pct: 2,
+      planned_reward_risk: 3,
+      r1_price: 1020.25,
+      r2_price: 1040.25,
+      r3_price: 1060.25,
+      milestone1_target: 1020.25,
+      milestone1_status: 'REACHED',
+      milestone1_trailing_sl: 1005.25,
+      milestone2_target: 1040.25,
+      milestone2_trailing_sl: 1020.25,
+      milestone3_target: 1060.25,
+      milestone3_trailing_sl: 1040.25,
+      last_reached_milestone: 'M1',
+      charges_breakdown: { brokerage: 2, taxes: 3 },
+      calculation_status: 'CALCULATED',
+      created_at: '2026-11-03T10:00:00+05:30',
+      updated_at: '2026-11-04T10:00:00+05:30',
+    });
   });
 
   // =========================================================================

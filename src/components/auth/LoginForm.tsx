@@ -92,6 +92,7 @@ export function LoginForm() {
                 type="email"
                 placeholder="name@example.com"
                 autoComplete="email"
+                suppressHydrationWarning
                 {...register('email')}
                 className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-sm text-[var(--foreground)] placeholder:text-[var(--muted)] focus:border-blue-500 transition-colors"
                 disabled={isLoading}
@@ -113,6 +114,7 @@ export function LoginForm() {
                 type={showPassword ? 'text' : 'password'}
                 placeholder="••••••••"
                 autoComplete="current-password"
+                suppressHydrationWarning
                 {...register('password')}
                 className="w-full pl-10 pr-10 py-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-sm text-[var(--foreground)] placeholder:text-[var(--muted)] focus:border-blue-500 transition-colors"
                 disabled={isLoading}
@@ -121,6 +123,7 @@ export function LoginForm() {
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
+                suppressHydrationWarning
                 className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[var(--muted)] hover:text-[var(--foreground)]"
               >
                 {showPassword ? (
@@ -138,6 +141,7 @@ export function LoginForm() {
           <button
             type="submit"
             disabled={isLoading}
+            suppressHydrationWarning
             className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-medium text-sm shadow-md shadow-blue-500/25 transition-all active:scale-[0.98] disabled:opacity-50"
           >
             {isLoading ? (

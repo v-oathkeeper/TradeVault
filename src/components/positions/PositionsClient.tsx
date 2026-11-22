@@ -21,19 +21,26 @@ interface PositionsClientProps {
   initialTrades: Trade[];
 }
 
-function MilestoneBadge({ label, price, status }: { label: string; price: number; status?: string | null }) {
-  const isReached = status === 'REACHED';
+function MilestoneBadge({
+  label,
+  price,
+  status,
+  isStop = false,
+}: { label: string; price: number; status?: string | null; isStop?: boolean }) {
+  const isReached = !isStop && status === 'REACHED';
   return (
     <span
       className={cn(
         'inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[10px] font-bold font-mono transition-all',
-        isReached
+        isStop
+          ? 'text-rose-400 border-rose-500/30 bg-rose-500/10'
+          : isReached
           ? 'text-emerald-500 border-emerald-500/30 bg-emerald-500/10 shadow-sm shadow-emerald-500/10 animate-scale-in'
           : 'text-purple-400 border-purple-500/30 bg-purple-500/10 hover:border-purple-400/50'
       )}
     >
       <span className="font-normal opacity-70">{label}</span>
-      ₹{price.toFixed(2)}
+      {formatINR(price)}
       {isReached && <span className="text-[10px] text-emerald-500">✓</span>}
     </span>
   );
@@ -134,14 +141,22 @@ export function PositionsClient({ initialTrades }: PositionsClientProps) {
               const personLabel = getPersonLabel(pos.portfolioOwnerId);
               const brokerCode = pos.broker?.code ?? 'KITE';
               const invested = pos.entryPrice * pos.quantity;
-              const currentStop = pos.currentStopLoss ?? pos.initialStopLoss;
+              const currentStop = pos.currentTrailingSl ?? pos.current_trailing_sl ?? pos.currentStopLoss ?? pos.initialStopLoss;
+              const milestones = [
+                { label: 'M1', target: pos.milestone1_target, trailingSl: pos.milestone1_trailing_sl, status: pos.milestone1_status },
+                { label: 'M2', target: pos.milestone2_target, trailingSl: pos.milestone2_trailing_sl, status: pos.milestone2_status },
+                { label: 'M3', target: pos.milestone3_target, trailingSl: pos.milestone3_trailing_sl, status: pos.milestone3_status },
+              ];
+              const hasMilestoneValues = milestones.some(
+                (milestone) => milestone.target != null || milestone.trailingSl != null
+              );
               const stopMoved =
-                pos.currentStopLoss !== null &&
                 pos.initialStopLoss !== null &&
-                pos.currentStopLoss !== pos.initialStopLoss;
+                currentStop != null &&
+                currentStop !== pos.initialStopLoss;
 
               // Distance to stop as %
-              const distanceToStopPct = currentStop
+              const distanceToStopPct = currentStop != null
                 ? Math.abs(((pos.entryPrice - currentStop) / pos.entryPrice) * 100)
                 : null;
 
@@ -199,7 +214,7 @@ export function PositionsClient({ initialTrades }: PositionsClientProps) {
                   </div>
 
                   {/* Stop-Loss Row */}
-                  {currentStop && (
+                  {currentStop != null && (
                     <div className={cn(
                       'p-3 rounded-xl border text-xs font-mono space-y-2',
                       stopMoved
@@ -236,37 +251,32 @@ export function PositionsClient({ initialTrades }: PositionsClientProps) {
                         )}
                       </div>
 
-                      {/* Gemini Milestone Badges */}
-                      {(pos.milestone1_target || pos.milestone2_target || pos.milestone3_target || pos.plannedTarget) && (
-                        <div className="flex flex-wrap gap-1.5 pt-1">
-                          {pos.milestone1_target && (
+                    </div>
+                  )}
+
+                  {/* Milestones and per-milestone trailing stops remain visible without an active stop. */}
+                  {(hasMilestoneValues || pos.plannedTarget != null) && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {milestones.map((milestone) => (
+                        <React.Fragment key={milestone.label}>
+                          {milestone.target != null && (
                             <MilestoneBadge
-                              label="M1"
-                              price={pos.milestone1_target}
-                              status={pos.milestone1_status}
+                              label={milestone.label}
+                              price={milestone.target}
+                              status={milestone.status}
                             />
                           )}
-                          {pos.milestone2_target && (
+                          {milestone.trailingSl != null && (
                             <MilestoneBadge
-                              label="M2"
-                              price={pos.milestone2_target}
-                              status={pos.milestone2_status}
+                              label={`SL${milestone.label.slice(1)}`}
+                              price={milestone.trailingSl}
+                              isStop
                             />
                           )}
-                          {pos.milestone3_target && (
-                            <MilestoneBadge
-                              label="M3"
-                              price={pos.milestone3_target}
-                              status={pos.milestone3_status}
-                            />
-                          )}
-                          {pos.plannedTarget && !pos.milestone1_target && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-bold font-mono text-purple-400 border-purple-500/30 bg-purple-500/10">
-                              <span className="font-normal opacity-70">Target</span>
-                              ₹{pos.plannedTarget.toFixed(2)}
-                            </span>
-                          )}
-                        </div>
+                        </React.Fragment>
+                      ))}
+                      {pos.plannedTarget != null && !milestones.some((milestone) => milestone.target != null) && (
+                        <MilestoneBadge label="Target" price={pos.plannedTarget} />
                       )}
                     </div>
                   )}

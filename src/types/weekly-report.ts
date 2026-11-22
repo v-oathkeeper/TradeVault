@@ -127,10 +127,12 @@ export interface SwingSpecificAnalysis {
 
 export interface TradeExecutionItem {
   id: string;
+  trade_id: string;
   execution_type: 'ENTRY' | 'EXIT';
   quantity: number;
   price: number;
   executed_at: string;
+  created_at: string;
   broker_order_id: string | null;
   charges: Record<string, unknown> | null;
 }
@@ -163,8 +165,11 @@ export interface ReportTradeItem {
   direction: 'LONG' | 'SHORT';
   entry_at: string;
   entry_price: number;
+  created_at: string;
+  updated_at: string;
   initial_stop_loss: number;
   current_stop_loss: number;
+  current_trailing_sl: number | null;
   target_price: number | null;
   quantity_entered: number;
   quantity_exited: number;
@@ -173,10 +178,31 @@ export interface ReportTradeItem {
   exit_at: string | null;
   gross_realized_pnl: number | null;
   total_charges: number;
+  charges_breakdown: unknown | null;
+  calculation_status: string | null;
   net_realized_pnl: number | null;
   initial_risk_per_share: number | null;
   initial_total_risk: number | null;
+  initial_risk_pct: number | null;
+  planned_reward_risk: number | null;
+  r1_price: number | null;
+  r2_price: number | null;
+  r3_price: number | null;
+  gross_r_multiple: number | null;
   realized_r_multiple: number | null;
+  max_adverse_excursion: number | null;
+  max_favorable_excursion: number | null;
+  milestone1_target: number | null;
+  milestone1_status: string | null;
+  milestone1_trailing_sl: number | null;
+  milestone2_target: number | null;
+  milestone2_status: string | null;
+  milestone2_trailing_sl: number | null;
+  milestone3_target: number | null;
+  milestone3_status: string | null;
+  milestone3_trailing_sl: number | null;
+  last_reached_milestone: string | null;
+  milestones_updated_at: string | null;
   current_unrealized_pnl: number | null;
   estimated_protected_profit: number | null;
   status: 'OPEN' | 'CLOSED';

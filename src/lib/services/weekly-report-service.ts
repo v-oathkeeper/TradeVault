@@ -96,44 +96,58 @@ export async function generateWeeklyTradingReport({
     });
   });
 
-  // 3. Query all candidate trades for this household
-  // We fetch trades that were:
-  // a) Entered within window
-  // b) Closed within window
-  // c) Open during window (entered <= windowEnd and (status == OPEN or exit_at >= windowStart))
-  let tradesQuery = supabase
-    .from('trades')
-    .select(`
-      *,
-      stop_loss_history(*),
-      trade_executions(*)
-    `)
-    .eq('household_id', householdId);
+  // Query the report's complete trade set in stable, bounded pages. PostgREST
+  // otherwise caps a response and silently drops older rows from large households.
+  const tradePageSize = 500;
+  const allTrades: any[] = [];
+  let tradeOffset = 0;
+  const targetBroker = filters.broker && filters.broker !== 'ALL'
+    ? (brokersData || []).find((b) =>
+        filters.broker === 'ZERODHA'
+          ? b.code === 'KITE' || b.name.toLowerCase().includes('zerodha')
+          : b.code === filters.broker
+      )
+    : undefined;
 
-  // Apply portfolio owner filter if specific
-  if (filters.portfolio_owner_id && filters.portfolio_owner_id !== 'all') {
-    tradesQuery = tradesQuery.eq('portfolio_owner_id', filters.portfolio_owner_id);
-  }
+  while (true) {
+    let tradesQuery = supabase
+      .from('trades')
+      .select(`
+        id, household_id, portfolio_owner_id, broker_id, symbol, exchange,
+        trade_type, direction, quantity, entry_price, exit_price, entry_at, exit_at,
+        gross_pnl, total_charges, net_pnl, charges_breakdown, calculation_status,
+        status, notes, created_at, updated_at, initial_stop_loss,
+        initial_risk_per_share, initial_risk_rupees, initial_risk_pct, planned_target,
+        planned_rr, r1_price, r2_price, r3_price, strategy_name, current_stop_loss,
+        max_adverse_excursion, max_favorable_excursion, realized_r_multiple,
+        gross_r_multiple, milestone1_target, milestone1_status, milestone1_trailing_sl,
+        milestone2_target, milestone2_status, milestone2_trailing_sl,
+        milestone3_target, milestone3_status, milestone3_trailing_sl,
+        current_trailing_sl, last_reached_milestone, milestones_updated_at,
+        stop_loss_history(*), trade_executions(*)
+      `)
+      .eq('household_id', householdId);
 
-  // Apply broker filter if specific
-  if (filters.broker && filters.broker !== 'ALL') {
-    const targetBroker = (brokersData || []).find((b) =>
-      filters.broker === 'ZERODHA'
-        ? b.code === 'KITE' || b.name.toLowerCase().includes('zerodha')
-        : b.code === filters.broker
-    );
+    if (filters.portfolio_owner_id && filters.portfolio_owner_id !== 'all') {
+      tradesQuery = tradesQuery.eq('portfolio_owner_id', filters.portfolio_owner_id);
+    }
     if (targetBroker) {
       tradesQuery = tradesQuery.eq('broker_id', targetBroker.id);
     }
+
+    const { data: page, error: tradesError } = await tradesQuery
+      .order('id', { ascending: true })
+      .range(tradeOffset, tradeOffset + tradePageSize - 1);
+
+    if (tradesError) {
+      throw new Error(`Failed to query trades for weekly report: ${tradesError.message}`);
+    }
+
+    const rows = (page as any[]) || [];
+    allTrades.push(...rows);
+    if (rows.length < tradePageSize) break;
+    tradeOffset += rows.length;
   }
-
-  const { data: rawTrades, error: tradesError } = await tradesQuery;
-
-  if (tradesError) {
-    throw new Error(`Failed to query trades for weekly report: ${tradesError.message}`);
-  }
-
-  const allTrades: any[] = (rawTrades as any[]) || [];
 
   // Filter trades relevant to this weekly window according to documented inclusion policy:
   // 1. Opened this week: entry_at in [windowStart, windowEnd]
@@ -171,17 +185,26 @@ export async function generateWeeklyTradingReport({
     // Executions
     const executions: TradeExecutionItem[] = (t.trade_executions || []).map((ex: any) => ({
       id: ex.id,
+      trade_id: ex.trade_id ?? t.id,
       execution_type: ex.execution_type,
       quantity: ex.quantity,
       price: Number(ex.price),
       executed_at: ex.executed_at,
+      created_at: ex.created_at ?? ex.executed_at,
       broker_order_id: ex.broker_order_id ?? null,
       charges: ex.charges ?? null,
     }));
+    const quantityExitedFromExecutions = executions.reduce(
+      (sum, execution) => sum + (execution.execution_type === 'EXIT' ? Number(execution.quantity) || 0 : 0),
+      0
+    );
+    const quantityExited = t.status === 'CLOSED'
+      ? t.quantity
+      : Math.min(t.quantity, quantityExitedFromExecutions);
 
     // Stop-loss history
     const slHistory: StopLossHistoryItem[] = (t.stop_loss_history || []).map((sl: any) => {
-      const prevStop = sl.previous_stop !== null ? Number(sl.previous_stop) : null;
+      const prevStop = sl.previous_stop != null ? Number(sl.previous_stop) : null;
       const newStop = Number(sl.new_stop);
       const isBreakeven = newStop === Number(t.entry_price);
       const initialRiskPerShare = Math.abs(Number(t.entry_price) - Number(t.initial_stop_loss));
@@ -228,8 +251,8 @@ export async function generateWeeklyTradingReport({
         new_stop: newStop,
         stop_type: sl.stop_type,
         sl_level_label: levelLabel,
-        market_price_at_update: sl.market_price_at_update !== null ? Number(sl.market_price_at_update) : null,
-        r_multiple_at_update: sl.floating_r_at_update !== null ? Number(sl.floating_r_at_update) : null,
+        market_price_at_update: sl.market_price_at_update != null ? Number(sl.market_price_at_update) : null,
+        r_multiple_at_update: sl.floating_r_at_update != null ? Number(sl.floating_r_at_update) : null,
         estimated_profit_protected: estimatedProfitProtected,
         remaining_quantity: t.quantity,
         notes: sl.notes ?? null,
@@ -240,7 +263,9 @@ export async function generateWeeklyTradingReport({
 
     // Determine current estimated protected profit for open positions
     let currentProtectedProfit: number | null = null;
-    const currentStop = t.current_stop_loss !== null ? Number(t.current_stop_loss) : Number(t.initial_stop_loss);
+    const currentStop = t.current_trailing_sl != null
+      ? Number(t.current_trailing_sl)
+      : t.current_stop_loss != null ? Number(t.current_stop_loss) : Number(t.initial_stop_loss);
     if (t.status === 'OPEN' && currentStop > 0) {
       if (t.direction === 'LONG' && currentStop > Number(t.entry_price)) {
         currentProtectedProfit = Math.round((currentStop - Number(t.entry_price)) * t.quantity * 100) / 100;
@@ -271,20 +296,44 @@ export async function generateWeeklyTradingReport({
       direction: t.direction as 'LONG' | 'SHORT',
       entry_at: t.entry_at,
       entry_price: Number(t.entry_price),
+      created_at: t.created_at ?? t.entry_at,
+      updated_at: t.updated_at ?? t.entry_at,
       initial_stop_loss: Number(t.initial_stop_loss ?? t.entry_price),
-      current_stop_loss: Number(t.current_stop_loss ?? t.initial_stop_loss ?? t.entry_price),
-      target_price: t.planned_target !== null ? Number(t.planned_target) : null,
+      current_stop_loss: Number(t.current_trailing_sl ?? t.current_stop_loss ?? t.initial_stop_loss ?? t.entry_price),
+      current_trailing_sl: t.current_trailing_sl != null ? Number(t.current_trailing_sl) : null,
+      target_price: t.planned_target != null ? Number(t.planned_target) : null,
       quantity_entered: t.quantity,
-      quantity_exited: t.status === 'CLOSED' ? t.quantity : 0,
-      remaining_quantity: t.status === 'OPEN' ? t.quantity : 0,
-      exit_price: t.exit_price !== null ? Number(t.exit_price) : null,
+      quantity_exited: quantityExited,
+      remaining_quantity: Math.max(0, t.quantity - quantityExited),
+      exit_price: t.exit_price != null ? Number(t.exit_price) : null,
       exit_at: t.exit_at ?? null,
-      gross_realized_pnl: t.gross_pnl !== null ? Number(t.gross_pnl) : null,
+      gross_realized_pnl: t.gross_pnl != null ? Number(t.gross_pnl) : null,
       total_charges: Number(t.total_charges ?? 0),
-      net_realized_pnl: t.net_pnl !== null ? Number(t.net_pnl) : null,
-      initial_risk_per_share: t.initial_risk_per_share !== null ? Number(t.initial_risk_per_share) : null,
-      initial_total_risk: t.initial_risk_rupees !== null ? Number(t.initial_risk_rupees) : null,
-      realized_r_multiple: t.realized_r_multiple !== null ? Number(t.realized_r_multiple) : null,
+      charges_breakdown: t.charges_breakdown ?? null,
+      calculation_status: t.calculation_status ?? null,
+      net_realized_pnl: t.net_pnl != null ? Number(t.net_pnl) : null,
+      initial_risk_per_share: t.initial_risk_per_share != null ? Number(t.initial_risk_per_share) : null,
+      initial_total_risk: t.initial_risk_rupees != null ? Number(t.initial_risk_rupees) : null,
+      initial_risk_pct: t.initial_risk_pct != null ? Number(t.initial_risk_pct) : null,
+      planned_reward_risk: t.planned_rr != null ? Number(t.planned_rr) : null,
+      r1_price: t.r1_price != null ? Number(t.r1_price) : null,
+      r2_price: t.r2_price != null ? Number(t.r2_price) : null,
+      r3_price: t.r3_price != null ? Number(t.r3_price) : null,
+      gross_r_multiple: t.gross_r_multiple != null ? Number(t.gross_r_multiple) : null,
+      realized_r_multiple: t.realized_r_multiple != null ? Number(t.realized_r_multiple) : null,
+      max_adverse_excursion: t.max_adverse_excursion != null ? Number(t.max_adverse_excursion) : null,
+      max_favorable_excursion: t.max_favorable_excursion != null ? Number(t.max_favorable_excursion) : null,
+      milestone1_target: t.milestone1_target != null ? Number(t.milestone1_target) : null,
+      milestone1_status: t.milestone1_status ?? null,
+      milestone1_trailing_sl: t.milestone1_trailing_sl != null ? Number(t.milestone1_trailing_sl) : null,
+      milestone2_target: t.milestone2_target != null ? Number(t.milestone2_target) : null,
+      milestone2_status: t.milestone2_status ?? null,
+      milestone2_trailing_sl: t.milestone2_trailing_sl != null ? Number(t.milestone2_trailing_sl) : null,
+      milestone3_target: t.milestone3_target != null ? Number(t.milestone3_target) : null,
+      milestone3_status: t.milestone3_status ?? null,
+      milestone3_trailing_sl: t.milestone3_trailing_sl != null ? Number(t.milestone3_trailing_sl) : null,
+      last_reached_milestone: t.last_reached_milestone ?? null,
+      milestones_updated_at: t.milestones_updated_at ?? null,
       current_unrealized_pnl: null, // never fabricate market prices
       estimated_protected_profit: currentProtectedProfit,
       status: t.status as 'OPEN' | 'CLOSED',

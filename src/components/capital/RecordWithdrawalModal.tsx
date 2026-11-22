@@ -1,14 +1,16 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, AlertCircle, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { formatINR } from '@/lib/utils';
 import type { StrategyBucket, OwnerCapitalSummary } from '@/types/capital';
+import { getPreferredWithdrawalBucket, getWithdrawalLimit, parseWithdrawalAmount } from '@/lib/capital/withdrawal';
 
 interface RecordWithdrawalModalProps {
   open: boolean;
   owners: OwnerCapitalSummary[];
   initialOwnerId?: string;
+  defaultWithdrawalType?: 'PROFIT' | 'CAPITAL';
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -17,6 +19,7 @@ export function RecordWithdrawalModal({
   open,
   owners,
   initialOwnerId,
+  defaultWithdrawalType = 'PROFIT',
   onClose,
   onSuccess,
 }: RecordWithdrawalModalProps) {
@@ -24,7 +27,7 @@ export function RecordWithdrawalModal({
 
   const [ownerId, setOwnerId] = useState(initialOwnerId ?? owners[0]?.portfolioOwnerId ?? '');
   const [strategyBucket, setStrategyBucket] = useState<StrategyBucket>('INTRADAY');
-  const [withdrawalType, setWithdrawalType] = useState<'PROFIT' | 'CAPITAL'>('PROFIT');
+  const [withdrawalType, setWithdrawalType] = useState<'PROFIT' | 'CAPITAL'>(defaultWithdrawalType);
   const [amount, setAmount] = useState('');
   const [txDate, setTxDate] = useState(today);
   const [notes, setNotes] = useState('');
@@ -35,18 +38,38 @@ export function RecordWithdrawalModal({
   const [overrideConfirm, setOverrideConfirm] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
 
+  useEffect(() => {
+    if (!open) return;
+    const nextOwnerId = owners.some((owner) => owner.portfolioOwnerId === initialOwnerId)
+      ? initialOwnerId!
+      : owners[0]?.portfolioOwnerId ?? '';
+    const nextOwner = owners.find((owner) => owner.portfolioOwnerId === nextOwnerId);
+    setOwnerId(nextOwnerId);
+    setWithdrawalType(defaultWithdrawalType);
+    setStrategyBucket(getPreferredWithdrawalBucket(nextOwner, defaultWithdrawalType));
+    setAmount('');
+    setTxDate(today);
+    setNotes('');
+    setError('');
+    setSuccess('');
+    setConfirmOpen(false);
+    setOverrideConfirm(false);
+    setOverrideReason('');
+  }, [open, initialOwnerId, defaultWithdrawalType, owners, today]);
+
   if (!open) return null;
 
   const selectedOwner = owners.find((o) => o.portfolioOwnerId === ownerId);
   const strategyData =
     strategyBucket === 'INTRADAY' ? selectedOwner?.intraday : selectedOwner?.swing;
 
-  const availableProfit = strategyData?.availableProfitForWithdrawal ?? 0;
-  const contributedCapital = strategyData?.contributedCapital ?? 0;
+  const availableProfit = getWithdrawalLimit(selectedOwner, 'PROFIT', strategyBucket);
+  const contributedCapital = getWithdrawalLimit(selectedOwner, 'CAPITAL', strategyBucket);
   const availableForType = withdrawalType === 'PROFIT' ? availableProfit : contributedCapital;
 
-  const numAmount = parseFloat(amount);
-  const isValidAmount = !isNaN(numAmount) && numAmount > 0;
+  const parsedAmount = parseWithdrawalAmount(amount);
+  const numAmount = parsedAmount ?? 0;
+  const isValidAmount = parsedAmount !== null;
   const exceedsLimit = isValidAmount && numAmount > availableForType;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -117,7 +140,7 @@ export function RecordWithdrawalModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md bg-[var(--card)] rounded-2xl border border-[var(--border)] shadow-2xl overflow-hidden">
+      <div className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border)]">
           <h2 className="font-bold text-base text-[var(--foreground)]">Record Withdrawal</h2>
@@ -126,15 +149,25 @@ export function RecordWithdrawalModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           {/* Portfolio Owner */}
           <div>
             <label className="block text-xs font-semibold text-[var(--muted)] mb-1.5">Portfolio Owner</label>
             <select
               value={ownerId}
-              onChange={(e) => setOwnerId(e.target.value)}
+              onChange={(e) => {
+                const nextOwnerId = e.target.value;
+                setOwnerId(nextOwnerId);
+                setStrategyBucket(getPreferredWithdrawalBucket(
+                  owners.find((owner) => owner.portfolioOwnerId === nextOwnerId),
+                  withdrawalType
+                ));
+                setAmount('');
+                setError('');
+              }}
               className="w-full px-3 py-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-blue-500/30"
             >
+              {owners.length === 0 && <option value="">Capital summary unavailable</option>}
               {owners.map((o) => (
                 <option key={o.portfolioOwnerId} value={o.portfolioOwnerId}>
                   {o.displayName}
@@ -151,7 +184,7 @@ export function RecordWithdrawalModal({
                 <button
                   key={s}
                   type="button"
-                  onClick={() => setStrategyBucket(s)}
+                  onClick={() => { setStrategyBucket(s); setAmount(''); setError(''); }}
                   className={`py-2.5 rounded-xl text-sm font-semibold border transition-colors ${
                     strategyBucket === s
                       ? 'bg-blue-500 border-blue-500 text-white'
@@ -172,7 +205,12 @@ export function RecordWithdrawalModal({
                 <button
                   key={type}
                   type="button"
-                  onClick={() => { setWithdrawalType(type); setAmount(''); setError(''); }}
+                  onClick={() => {
+                    setWithdrawalType(type);
+                    setStrategyBucket(getPreferredWithdrawalBucket(selectedOwner, type));
+                    setAmount('');
+                    setError('');
+                  }}
                   className={`py-2.5 rounded-xl text-sm font-semibold border transition-colors ${
                     withdrawalType === type
                       ? type === 'PROFIT'
@@ -229,8 +267,8 @@ export function RecordWithdrawalModal({
             <label className="block text-xs font-semibold text-[var(--muted)] mb-1.5">Amount (₹)</label>
             <input
               type="number"
-              min="1"
-              step="1"
+              min="0.01"
+              step="0.01"
               value={amount}
               onChange={(e) => { setAmount(e.target.value); setError(''); }}
               placeholder={withdrawalType === 'PROFIT' ? `Max: ${formatINR(availableProfit)}` : 'Amount'}
@@ -292,7 +330,7 @@ export function RecordWithdrawalModal({
 
           <button
             type="submit"
-            disabled={loading || !isValidAmount || (exceedsLimit && withdrawalType === 'PROFIT')}
+            disabled={loading || !selectedOwner || !isValidAmount || (exceedsLimit && withdrawalType === 'PROFIT')}
             className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-sm transition-all"
           >
             {loading ? 'Processing…' : 'Review & Confirm'}

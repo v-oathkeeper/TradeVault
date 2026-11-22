@@ -9,12 +9,241 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  calculateCapitalSummary,
   calcAvailableProfit,
   calcCurrentCapital,
   calcInvestedCapital,
   tradeTypeToStrategyBucket,
   validateWithdrawal,
 } from '../capital-service';
+import type { CapitalTransactionRow } from '@/types/database';
+
+const wife = { id: 'wife', displayName: 'Wife', relationshipLabel: 'Wife' };
+const husband = { id: 'husband', displayName: 'Husband', relationshipLabel: 'Husband' };
+
+function transaction(
+  id: string,
+  portfolioOwnerId: string,
+  txType: CapitalTransactionRow['tx_type'],
+  amount: number,
+  overrides: Partial<CapitalTransactionRow> = {}
+): CapitalTransactionRow {
+  return {
+    id,
+    household_id: 'household-1',
+    portfolio_owner_id: portfolioOwnerId,
+    strategy_bucket: 'INTRADAY',
+    tx_type: txType,
+    amount,
+    tx_date: '2026-11-22',
+    created_by: 'admin-1',
+    created_at: '2026-11-22T10:00:00.000Z',
+    notes: null,
+    reversal_of: null,
+    idempotency_key: null,
+    previous_amount: null,
+    new_amount: null,
+    adjustment_diff: null,
+    ...overrides,
+  };
+}
+
+function wifeSummary(
+  tradePnls: (number | string | null)[],
+  transactions: CapitalTransactionRow[]
+) {
+  return calculateCapitalSummary(
+    'household-1',
+    [wife],
+    tradePnls.map((net_pnl, index) => ({
+      portfolio_owner_id: wife.id,
+      trade_type: index % 2 === 0 ? 'INTRADAY' : 'DELIVERY',
+      net_pnl,
+    })),
+    transactions
+  ).owners[0];
+}
+
+describe('calculateCapitalSummary — verified owner totals and ledger formulas', () => {
+  it('subtracts the stated two profit withdrawals from ₹3,643 net realized profit', () => {
+    const summary = wifeSummary(
+      [3_643],
+      [
+        transaction('profit-1', wife.id, 'PROFIT_WITHDRAWAL', 1_746),
+        transaction('profit-2', wife.id, 'PROFIT_WITHDRAWAL', 317),
+      ]
+    );
+
+    expect(summary.allTimeProfit).toBe(3_643);
+    expect(summary.profitWithdrawn).toBe(2_063);
+    expect(summary.availableProfit).toBe(1_580);
+  });
+
+  it('returns ₹1,546 when realized net profit is ₹3,609 and withdrawals total ₹2,063', () => {
+    const summary = wifeSummary(
+      [3_609],
+      [
+        transaction('profit-1', wife.id, 'PROFIT_WITHDRAWAL', 1_746),
+        transaction('profit-2', wife.id, 'PROFIT_WITHDRAWAL', 317),
+      ]
+    );
+
+    expect(summary.availableProfit).toBe(1_546);
+  });
+
+  it('accounts for realized losses before computing available profit', () => {
+    const summary = wifeSummary(
+      [3_643, -380],
+      [
+        transaction('profit-1', wife.id, 'PROFIT_WITHDRAWAL', 1_746),
+        transaction('profit-2', wife.id, 'PROFIT_WITHDRAWAL', 317),
+      ]
+    );
+
+    expect(summary.allTimeProfit).toBe(3_263);
+    expect(summary.availableProfit).toBe(1_200);
+  });
+
+  it('reconciles the reviewed net P&L total against the two recorded withdrawals', () => {
+    const summary = wifeSummary(
+      [3_340.82],
+      [
+        transaction('profit-1', wife.id, 'PROFIT_WITHDRAWAL', 1_746),
+        transaction('profit-2', wife.id, 'PROFIT_WITHDRAWAL', 317),
+      ]
+    );
+
+    expect(summary.allTimeProfit).toBe(3_340.82);
+    expect(summary.profitWithdrawn).toBe(2_063);
+    expect(summary.availableProfit).toBe(1_277.82);
+  });
+
+  it('keeps capital withdrawals out of realized profit and profit availability', () => {
+    const summary = wifeSummary(
+      [3_643],
+      [transaction('capital-1', wife.id, 'CAPITAL_WITHDRAWAL', 317)]
+    );
+
+    expect(summary.allTimeProfit).toBe(3_643);
+    expect(summary.availableProfit).toBe(3_643);
+    expect(summary.capitalWithdrawn).toBe(317);
+  });
+
+  it('calculates invested capital from allocations, contributions, adjustments, and capital withdrawals', () => {
+    const summary = wifeSummary([], [
+      transaction('initial', wife.id, 'INITIAL_ALLOCATION', 10_000),
+      transaction('contribution', wife.id, 'CAPITAL_CONTRIBUTION', 2_000),
+      transaction('adjustment', wife.id, 'CAPITAL_ADJUSTMENT', 0, { adjustment_diff: 500 }),
+      transaction('capital-withdrawal', wife.id, 'CAPITAL_WITHDRAWAL', 1_250),
+    ]);
+
+    expect(summary.initialCapital).toBe(10_000);
+    expect(summary.additionalCapital).toBe(2_500);
+    expect(summary.capitalWithdrawn).toBe(1_250);
+    expect(summary.investedCapital).toBe(11_250);
+    expect(summary.availableProfit).toBe(0);
+  });
+
+  it('ignores a transaction and its reversal without double-counting either', () => {
+    const original = transaction('original', wife.id, 'PROFIT_WITHDRAWAL', 380);
+    const reversal = transaction('reversal', wife.id, 'PROFIT_WITHDRAWAL', 380, {
+      reversal_of: original.id,
+    });
+    const summary = wifeSummary([3_643], [
+      original,
+      reversal,
+      transaction('valid-withdrawal', wife.id, 'PROFIT_WITHDRAWAL', 317),
+    ]);
+
+    expect(summary.profitWithdrawn).toBe(317);
+    expect(summary.availableProfit).toBe(3_326);
+  });
+
+  it('isolates each owner when calculating profit and withdrawals', () => {
+    const result = calculateCapitalSummary(
+      'household-1',
+      [husband, wife],
+      [
+        { portfolio_owner_id: wife.id, trade_type: 'DELIVERY', net_pnl: 3_643 },
+        { portfolio_owner_id: husband.id, trade_type: 'INTRADAY', net_pnl: 700 },
+      ],
+      [
+        transaction('wife-withdrawal', wife.id, 'PROFIT_WITHDRAWAL', 317),
+        transaction('husband-withdrawal', husband.id, 'PROFIT_WITHDRAWAL', 500),
+      ]
+    );
+
+    expect(result.owners.find((owner) => owner.portfolioOwnerId === wife.id)?.availableProfit).toBe(3_326);
+    expect(result.owners.find((owner) => owner.portfolioOwnerId === husband.id)?.availableProfit).toBe(200);
+  });
+
+  it('aggregates mixed intraday and delivery P&L without mixing bucket withdrawals', () => {
+    const result = calculateCapitalSummary(
+      'household-1',
+      [wife],
+      [
+        { portfolio_owner_id: wife.id, trade_type: 'INTRADAY', net_pnl: 1_000.25 },
+        { portfolio_owner_id: wife.id, trade_type: 'DELIVERY', net_pnl: 2_642.75 },
+      ],
+      [
+        transaction('intraday-withdrawal', wife.id, 'PROFIT_WITHDRAWAL', 500, {
+          strategy_bucket: 'INTRADAY',
+        }),
+        transaction('swing-withdrawal', wife.id, 'PROFIT_WITHDRAWAL', 300, {
+          strategy_bucket: 'SWING',
+        }),
+      ]
+    );
+    const summary = result.owners[0];
+
+    expect(summary.allTimeProfit).toBe(3_643);
+    expect(summary.profitWithdrawn).toBe(800);
+    expect(summary.availableProfit).toBe(2_843);
+    expect(summary.intraday.availableProfitForWithdrawal).toBe(500.25);
+    expect(summary.swing.availableProfitForWithdrawal).toBe(2_342.75);
+  });
+
+  it('uses exact decimal addition and rounds to paise only in the returned summary', () => {
+    const summary = wifeSummary(
+      ['0.10', '0.20', '0.005'],
+      [transaction('small-withdrawal', wife.id, 'PROFIT_WITHDRAWAL', 0.05)]
+    );
+
+    expect(summary.allTimeProfit).toBe(0.31);
+    expect(summary.profitWithdrawn).toBe(0.05);
+    expect(summary.availableProfit).toBe(0.26);
+  });
+
+  it('never reports negative available profit when losses or withdrawals exceed profit', () => {
+    const summary = wifeSummary(
+      [500, -1_000],
+      [transaction('large-withdrawal', wife.id, 'PROFIT_WITHDRAWAL', 200)]
+    );
+
+    expect(summary.allTimeProfit).toBe(-500);
+    expect(summary.availableProfit).toBe(0);
+  });
+});
+
+describe('Withdrawal request validation', () => {
+  it.each([0, -1, 0.001, 1.001, Number.NaN, Number.POSITIVE_INFINITY])(
+    'rejects invalid or unstoreable withdrawal amount %s before reading capital data',
+    async (amount) => {
+      const result = await validateWithdrawal('household-1', {
+        portfolioOwnerId: 'owner-1',
+        strategyBucket: 'SWING',
+        withdrawalType: 'PROFIT',
+        amount,
+        txDate: '2026-11-22',
+      });
+
+      expect(result.valid).toBe(false);
+      expect(result.availableAmount).toBe(0);
+      expect(result.requestedAmount).toBe(amount);
+      expect(result.rejectionReason).toContain('at least ₹0.01');
+    }
+  );
+});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Pure calculation helper tests

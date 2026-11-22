@@ -30,6 +30,7 @@ import type {
   WithdrawalValidation,
 } from '@/types/capital';
 import { tradeTypeToStrategyBucket } from '@/types/capital';
+import { getWithdrawalLimit, isValidWithdrawalAmount } from '@/lib/capital/withdrawal';
 import type { CapitalTransactionRow } from '@/types/database';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -478,19 +479,19 @@ export async function validateWithdrawal(
   householdId: string,
   input: RecordWithdrawalInput
 ): Promise<WithdrawalValidation> {
+  if (!isValidWithdrawalAmount(input.amount)) {
+    return {
+      valid: false,
+      availableAmount: 0,
+      requestedAmount: input.amount,
+      rejectionReason: 'Withdrawal amount must be at least ₹0.01 and use no more than two decimal places.',
+    };
+  }
+
   const summary = await getHouseholdCapitalSummary(householdId);
   const owner = summary.owners.find((o) => o.portfolioOwnerId === input.portfolioOwnerId);
-  const strategyData =
-    input.strategyBucket === 'INTRADAY'
-      ? owner?.intraday
-      : input.strategyBucket === 'SWING'
-      ? owner?.swing
-      : undefined;
-
   if (input.withdrawalType === 'PROFIT') {
-    const availableProfit = Number(
-      (strategyData ? strategyData.availableProfitForWithdrawal : owner?.availableProfit) ?? 0
-    );
+    const availableProfit = getWithdrawalLimit(owner, 'PROFIT', input.strategyBucket ?? 'INTRADAY');
     if (input.amount > availableProfit) {
       return {
         valid: false,
@@ -506,9 +507,7 @@ export async function validateWithdrawal(
     };
   } else {
     // CAPITAL withdrawal
-    const investedCapital = Number(
-      (strategyData ? strategyData.contributedCapital : owner?.investedCapital) ?? 0
-    );
+    const investedCapital = getWithdrawalLimit(owner, 'CAPITAL', input.strategyBucket ?? 'INTRADAY');
     if (input.amount > investedCapital) {
       if (input.overrideCapitalLimit) {
         // Admin explicitly confirmed override
