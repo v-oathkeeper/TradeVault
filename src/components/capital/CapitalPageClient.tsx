@@ -16,6 +16,7 @@ import { CapitalCards } from '@/components/capital/CapitalCards';
 import { CapitalTransactionHistory } from '@/components/capital/CapitalTransactionHistory';
 import { useCapitalData } from '@/lib/hooks/useCapitalData';
 import type { HouseholdCapitalSummary, CapitalTransaction } from '@/types/capital';
+import type { OpenPositionInvestment } from '@/lib/capital/portfolio-metrics';
 
 const AddMoneyModal = dynamic(
   () => import('@/components/capital/AddMoneyModal').then((m) => m.AddMoneyModal),
@@ -38,6 +39,7 @@ interface CapitalPageClientProps {
   initialSummary: HouseholdCapitalSummary;
   initialTransactions: CapitalTransaction[];
   initialTransactionTotal: number;
+  initialOpenPositions: OpenPositionInvestment[];
   isAdmin: boolean;
 }
 
@@ -45,6 +47,7 @@ export function CapitalPageClient({
   initialSummary,
   initialTransactions,
   initialTransactionTotal,
+  initialOpenPositions,
   isAdmin,
 }: CapitalPageClientProps) {
   const router = useRouter();
@@ -165,6 +168,7 @@ export function CapitalPageClient({
       {activeTab === 'overview' && (
         <CapitalCards
           summary={activeSummary}
+          openPositions={initialOpenPositions}
           isAdmin={isAdmin}
           onAddMoney={handleAddMoney}
           onWithdrawMoney={handleWithdrawMoney}

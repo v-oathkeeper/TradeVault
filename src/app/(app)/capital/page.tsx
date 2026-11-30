@@ -12,7 +12,7 @@ export const metadata = {
 export default async function CapitalPage() {
   const appContext = await getHouseholdAppContext();
 
-  const { summary, transactions, total } = await getCapitalPageData(
+  const { summary, transactions, total, openPositions } = await getCapitalPageData(
     appContext.householdId,
     appContext.persons
   );
@@ -24,6 +24,7 @@ export default async function CapitalPage() {
         initialSummary={summary}
         initialTransactions={transactions}
         initialTransactionTotal={total}
+        initialOpenPositions={openPositions}
         isAdmin={appContext.isAdmin}
       />
     </div>

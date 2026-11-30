@@ -31,6 +31,7 @@ import type {
 } from '@/types/capital';
 import { tradeTypeToStrategyBucket } from '@/types/capital';
 import { getWithdrawalLimit, isValidWithdrawalAmount } from '@/lib/capital/withdrawal';
+import type { OpenPositionInvestment } from '@/lib/capital/portfolio-metrics';
 import type { CapitalTransactionRow } from '@/types/database';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -375,7 +376,7 @@ export async function getHouseholdCapitalSummary(
   });
 }
 
-/** Fetch the capital page's summary and recent history from one ledger read. */
+/** Fetch the capital page's summary, open positions, and recent ledger history. */
 export async function getCapitalPageData(
   householdId: string,
   persons: { id: string; displayName: string; relationshipLabel: string }[]
@@ -383,15 +384,15 @@ export async function getCapitalPageData(
   summary: HouseholdCapitalSummary;
   transactions: CapitalTransaction[];
   total: number;
+  openPositions: OpenPositionInvestment[];
 }> {
   return measureAsync('getCapitalPageData', async () => {
     const supabase = await createSupabaseServerClient();
     const [tradesResult, ledgerResult] = await Promise.all([
       supabase
         .from('trades')
-        .select('portfolio_owner_id, trade_type, net_pnl')
-        .eq('household_id', householdId)
-        .eq('status', 'CLOSED'),
+        .select('portfolio_owner_id, trade_type, net_pnl, status, entry_price, quantity')
+        .eq('household_id', householdId),
       supabase
         .from('capital_transactions')
         .select('*')
@@ -401,23 +402,35 @@ export async function getCapitalPageData(
     ]);
 
     if (tradesResult.error) {
-      throw new Error(`Failed to fetch closed trades: ${tradesResult.error.message}`);
+      throw new Error(`Failed to fetch trades: ${tradesResult.error.message}`);
     }
     if (ledgerResult.error) {
       throw new Error(`Failed to fetch capital transactions: ${ledgerResult.error.message}`);
     }
 
-    const closedTrades = (tradesResult.data ?? []) as {
-      portfolio_owner_id: string;
-      trade_type: string;
-      net_pnl: number | string | null;
-    }[];
+    const tradeRows = tradesResult.data ?? [];
+    const closedTrades = tradeRows
+      .filter((trade) => trade.status === 'CLOSED')
+      .map((trade) => ({
+        portfolio_owner_id: trade.portfolio_owner_id,
+        trade_type: trade.trade_type,
+        net_pnl: trade.net_pnl,
+      }));
+    const openPositions: OpenPositionInvestment[] = tradeRows
+      .filter((trade) => trade.status === 'OPEN')
+      .map((trade) => ({
+        portfolioOwnerId: trade.portfolio_owner_id,
+        status: 'OPEN',
+        entryPrice: Number(trade.entry_price),
+        quantity: trade.quantity,
+      }));
     const ledgerRows = (ledgerResult.data ?? []) as CapitalTransactionRow[];
 
     return {
       summary: calculateCapitalSummary(householdId, persons, closedTrades, ledgerRows),
       transactions: ledgerRows.slice(0, 50).map(mapRow),
       total: ledgerRows.length,
+      openPositions,
     };
   });
 }

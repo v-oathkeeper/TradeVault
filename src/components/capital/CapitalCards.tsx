@@ -14,10 +14,15 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { formatINR } from '@/lib/utils';
-import type { HouseholdCapitalSummary, OwnerCapitalSummary } from '@/types/capital';
+import type { HouseholdCapitalSummary } from '@/types/capital';
+import {
+  calculatePortfolioCapitalMetrics,
+  type OpenPositionInvestment,
+} from '@/lib/capital/portfolio-metrics';
 
 interface CapitalCardsProps {
   summary: HouseholdCapitalSummary;
+  openPositions: OpenPositionInvestment[];
   isAdmin: boolean;
   onAddMoney?: (ownerId?: string) => void;
   onWithdrawMoney?: (ownerId?: string) => void;
@@ -26,11 +31,13 @@ interface CapitalCardsProps {
 
 export function CapitalCards({
   summary,
+  openPositions,
   isAdmin,
   onAddMoney,
   onWithdrawMoney,
   onSetInitialCapital,
 }: CapitalCardsProps) {
+  const portfolioMetrics = calculatePortfolioCapitalMetrics(summary.owners, openPositions);
   const husbandOwner =
     summary.owners.find(
       (o) =>
@@ -97,14 +104,14 @@ export function CapitalCards({
           {/* Combined Invested Capital */}
           <div className="rounded-2xl bg-[var(--card)]/90 backdrop-blur-sm border border-[var(--border)] p-4 space-y-1 shadow-sm card-hover animate-scale-in stagger-1">
             <span className="text-[11px] font-semibold text-[var(--muted)] uppercase tracking-wider block">
-              Combined Invested Capital
+              Combined Total Capital Set
             </span>
             <p className="text-2xl font-bold font-mono text-[var(--foreground)] tabular-nums">
-              {formatINR(summary.combinedInvestedCapital)}
+              {formatINR(portfolioMetrics.combined.totalCapital)}
             </p>
             <div className="pt-2 text-[11px] text-[var(--muted)] flex items-center justify-between border-t border-[var(--border)] mt-2">
-              <span>Husband: {formatINR(husbandOwner?.investedCapital ?? 0)}</span>
-              <span>Wife: {formatINR(wifeOwner?.investedCapital ?? 0)}</span>
+              <span>Husband: {formatINR(husbandOwner?.initialCapital ?? 0)}</span>
+              <span>Wife: {formatINR(wifeOwner?.initialCapital ?? 0)}</span>
             </div>
           </div>
 
@@ -148,6 +155,9 @@ export function CapitalCards({
       {/* ── 2. Individual Account Cards (Husband & Wife) ────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {summary.owners.map((owner, ownerIdx) => {
+          const ownerMetrics = portfolioMetrics.owners.find(
+            (metrics) => metrics.portfolioOwnerId === owner.portfolioOwnerId
+          );
           const isHusband =
             owner.relationshipLabel.toLowerCase().includes('husband') ||
             owner.displayName.toLowerCase().includes('husband') ||
@@ -209,19 +219,55 @@ export function CapitalCards({
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3.5 rounded-2xl bg-[var(--background)] border border-[var(--border)] space-y-0.5">
                   <span className="text-[10px] uppercase font-semibold text-[var(--muted)] block">
-                    Invested Capital
+                    Total Capital Set
                   </span>
-                  <span className="text-lg font-bold font-mono text-[var(--foreground)] tabular-nums">
-                    {formatINR(owner.investedCapital)}
+                  <span className="break-words text-sm font-bold font-mono tabular-nums text-[var(--foreground)] sm:text-lg">
+                    {formatINR(ownerMetrics?.totalCapital ?? owner.initialCapital)}
                   </span>
                   <span className="text-[10px] text-[var(--muted)] block pt-1">
-                    Initial: {formatINR(owner.initialCapital)}
+                    Initial allocation
                   </span>
                 </div>
 
                 <div className="p-3.5 rounded-2xl bg-[var(--background)] border border-[var(--border)] space-y-0.5">
                   <span className="text-[10px] uppercase font-semibold text-[var(--muted)] block">
-                    Avail. for Withdrawal
+                    Invested in Open Positions
+                  </span>
+                  <span className="break-words text-sm font-bold font-mono tabular-nums text-[var(--foreground)] sm:text-lg">
+                    {formatINR(ownerMetrics?.investedAmount ?? 0)}
+                  </span>
+                  <span className="text-[10px] text-[var(--muted)] block pt-1">
+                    Entry price × open quantity
+                  </span>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-[var(--background)] border border-[var(--border)] space-y-0.5">
+                  <span className="text-[10px] uppercase font-semibold text-[var(--muted)] block">
+                    Available to Invest
+                  </span>
+                  <span className={`break-words text-sm font-bold font-mono tabular-nums sm:text-lg ${(ownerMetrics?.availableForInvestment ?? 0) >= 0 ? 'text-emerald-500 dark:text-emerald-400' : 'text-rose-500 dark:text-rose-400'}`}>
+                    {formatINR(ownerMetrics?.availableForInvestment ?? 0)}
+                  </span>
+                  <span className="text-[10px] text-[var(--muted)] block pt-1">
+                    Current capital − open positions
+                  </span>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-[var(--background)] border border-[var(--border)] space-y-0.5">
+                  <span className="text-[10px] uppercase font-semibold text-[var(--muted)] block">
+                    Current Capital
+                  </span>
+                  <span className={`break-words text-sm font-bold font-mono tabular-nums sm:text-lg ${(ownerMetrics?.currentCapital ?? owner.initialCapital) >= 0 ? 'text-[var(--foreground)]' : 'text-rose-500 dark:text-rose-400'}`}>
+                    {formatINR(ownerMetrics?.currentCapital ?? owner.initialCapital)}
+                  </span>
+                  <span className="text-[10px] text-[var(--muted)] block pt-1">
+                    Capital set + net realized P&amp;L
+                  </span>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-[var(--background)] border border-[var(--border)] space-y-0.5 col-span-2">
+                  <span className="text-[10px] uppercase font-semibold text-[var(--muted)] block">
+                    Available Profit for Withdrawal
                   </span>
                   <span className="text-lg font-bold font-mono text-emerald-500 dark:text-emerald-400 tabular-nums">
                     {formatINR(owner.availableProfit)}
@@ -251,6 +297,7 @@ export function CapitalCards({
                     Net of closed-trade losses and charges; excludes open P&amp;L
                   </p>
                   <div className="flex items-center justify-between text-[11px] text-[var(--muted)] pt-1 border-t border-[var(--border)] mt-1">
+                    <span>Capital in ledger: {formatINR(owner.investedCapital)}</span>
                     <span>Additional Capital Added: {formatINR(owner.additionalCapital)}</span>
                     <span>Capital Withdrawn: {formatINR(owner.capitalWithdrawn)}</span>
                   </div>

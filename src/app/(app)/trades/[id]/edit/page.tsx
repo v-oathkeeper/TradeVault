@@ -4,6 +4,7 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { getHouseholdAppContext } from '@/lib/auth/server-auth';
 import { TopBar } from '@/components/layout/TopBar';
 import { TradeForm } from '@/components/trades/TradeForm';
+import { mapEditableTradeToFormData } from '@/lib/trades/edit-trade';
 
 interface EditTradePageProps {
   params: Promise<{ id: string }>;
@@ -46,21 +47,7 @@ export default async function EditTradePage({ params }: EditTradePageProps) {
           name: b.name,
         }));
 
-  const initialData = {
-    id: trade.id,
-    portfolioOwnerId: trade.portfolio_owner_id,
-    brokerId: trade.broker_id,
-    tradeType: trade.trade_type,
-    direction: trade.direction,
-    exchange: trade.exchange,
-    symbol: trade.symbol,
-    quantity: trade.quantity,
-    entryPrice: Number(trade.entry_price),
-    exitPrice: trade.exit_price != null ? Number(trade.exit_price) : null,
-    entryAt: trade.entry_at,
-    exitAt: trade.exit_at,
-    notes: trade.notes,
-  };
+  const initialData = mapEditableTradeToFormData(trade);
 
   return (
     <div className="flex flex-col min-h-screen">

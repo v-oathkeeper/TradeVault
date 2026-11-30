@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireHouseholdMember, requireAdmin, requireTradeInHousehold } from '@/lib/auth/server-auth';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { UpdateTradeSchema } from '@/lib/validation/schemas';
+import { buildTradeRiskUpdates, shouldRecalculateTradePnl } from '@/lib/trades/edit-trade';
 
 export async function GET(
   _request: NextRequest,
@@ -101,30 +102,14 @@ export async function PUT(
     if (validated.strategyName !== undefined) updateData.strategy_name = validated.strategyName;
     if (validated.plannedTarget !== undefined) updateData.planned_target = validated.plannedTarget;
 
-    // ── Recompute basic risk fields if stop-loss or entry changed (no R-multiples) ──
-    const effectiveEntry = (validated.entryPrice ?? Number(existing.entry_price));
-    const effectiveStop = (validated.initialStopLoss ?? Number(existing.initial_stop_loss));
-    const effectiveQty = (validated.quantity ?? existing.quantity);
-    const effectiveDir = (validated.direction ?? existing.direction) as 'LONG' | 'SHORT';
-
-    if (validated.initialStopLoss) {
-      updateData.initial_stop_loss = validated.initialStopLoss;
-      updateData.current_stop_loss = validated.initialStopLoss;
-    }
-
-    if (effectiveStop && effectiveEntry) {
-      const riskPerShare = Math.abs(effectiveEntry - effectiveStop);
-      updateData.initial_risk_per_share = riskPerShare;
-      updateData.initial_risk_rupees = riskPerShare * effectiveQty;
-      updateData.initial_risk_pct = effectiveEntry > 0 ? (riskPerShare / effectiveEntry) * 100 : null;
-      updateData.planned_rr = null;
-      updateData.r1_price = null;
-      updateData.r2_price = null;
-      updateData.r3_price = null;
-    }
+    // Keep unchanged risk fields and the independently managed trailing stop intact.
+    Object.assign(updateData, buildTradeRiskUpdates(existing, validated));
 
     // Recalculate P&L and fees if now closed
-    if (hasExit && exitPrice) {
+    const effectiveEntry = validated.entryPrice ?? Number(existing.entry_price);
+    const effectiveQty = validated.quantity ?? existing.quantity;
+    const effectiveDir = (validated.direction ?? existing.direction) as 'LONG' | 'SHORT';
+    if (hasExit && exitPrice && shouldRecalculateTradePnl(existing, validated)) {
       const effectiveBrokerId = validated.brokerId ?? existing.broker_id;
       const effectiveExchange = (validated.exchange ?? existing.exchange) as 'NSE' | 'BSE';
       const effectiveTradeType = (validated.tradeType ?? existing.trade_type) as 'INTRADAY' | 'DELIVERY';

@@ -23,6 +23,7 @@ import { RecentTradesList } from '@/components/dashboard/RecentTradesList';
 import { SuccessCelebration } from '@/components/ui/SuccessCelebration';
 import { useUser } from '@/components/providers/UserContext';
 import { useCapitalData } from '@/lib/hooks/useCapitalData';
+import { calculatePortfolioCapitalMetrics } from '@/lib/capital/portfolio-metrics';
 import { formatDate, formatINR } from '@/lib/utils';
 import type { Trade, MonthlyPnl } from '@/types/app';
 import type { HouseholdCapitalSummary } from '@/types/capital';
@@ -138,6 +139,19 @@ export function DashboardClient({
     currentViewData,
     invalidateCapitalCache,
   } = useCapitalData(capitalSummary);
+
+  const portfolioMetrics = useMemo(
+    () => calculatePortfolioCapitalMetrics(
+      summary?.owners ?? [],
+      initialTrades.map((trade) => ({
+        portfolioOwnerId: trade.portfolioOwnerId,
+        status: trade.status,
+        entryPrice: trade.entryPrice,
+        quantity: trade.quantity,
+      }))
+    ),
+    [summary?.owners, initialTrades]
+  );
 
   const [showAddMoney, setShowAddMoney] = useState(false);
   const [showWithdrawMoney, setShowWithdrawMoney] = useState(false);
@@ -351,13 +365,57 @@ export function DashboardClient({
         </div>
       </section>
 
+      <section aria-labelledby="dashboard-capital-snapshot" className="space-y-3">
+        <div>
+          <h3 id="dashboard-capital-snapshot" className="text-base font-bold text-[var(--foreground)]">
+            Capital by portfolio owner
+          </h3>
+          <p className="text-xs text-[var(--muted)]">
+            Current capital = capital set + net realized P&amp;L. Available to invest subtracts open-position cost.
+          </p>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {portfolioMetrics.owners.map((owner) => {
+            const values = [
+              { label: 'Total capital set', value: owner.totalCapital },
+              { label: 'Invested in open positions', value: owner.investedAmount },
+              { label: 'Available to invest', value: owner.availableForInvestment },
+              { label: 'Current capital', value: owner.currentCapital },
+            ];
+
+            return (
+              <article
+                key={owner.portfolioOwnerId}
+                className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-sm"
+              >
+                <h4 className="mb-3 text-sm font-bold text-[var(--foreground)]">
+                  {owner.displayName} <span className="font-normal text-[var(--muted)]">· {owner.relationshipLabel}</span>
+                </h4>
+                <div className="grid grid-cols-2 gap-2">
+                  {values.map((item) => (
+                    <div key={item.label} className="min-w-0 rounded-xl bg-[var(--background)] p-2.5">
+                      <span className="block text-[10px] font-semibold uppercase leading-4 text-[var(--muted)]">
+                        {item.label}
+                      </span>
+                      <span className={`mt-1 block break-words font-mono text-sm font-bold tabular-nums ${item.label === 'Available to invest' && item.value < 0 ? 'text-rose-500 dark:text-rose-400' : 'text-[var(--foreground)]'}`}>
+                        {formatINR(item.value)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
       {/* ── 1. The 3 Primary Profit & Capital Cards ──────────────────────── */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* Current Invested Capital */}
         <div className="p-5 rounded-3xl bg-[var(--card)] border border-[var(--border)] shadow-sm space-y-2 hover:border-blue-300 dark:hover:border-blue-900/40 card-hover animate-slide-up stagger-1">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--muted)] uppercase tracking-wider">
-              Invested Capital
+              Contributed Capital
             </span>
             <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center">
               <Wallet className="w-4 h-4" />
@@ -366,6 +424,7 @@ export function DashboardClient({
           <p className="text-3xl font-bold font-mono text-[var(--foreground)] tabular-nums">
             {formatINR(currentViewData.investedCapital)}
           </p>
+          <p className="text-[11px] text-[var(--muted)]">Capital ledger balance after capital withdrawals</p>
           <div className="text-[11px] text-[var(--muted)] pt-1 flex items-center justify-between border-t border-[var(--border)] mt-2">
             {isCombined ? (
               <>
