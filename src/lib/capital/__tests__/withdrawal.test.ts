@@ -15,6 +15,8 @@ function strategy(
   return {
     portfolioOwnerId: 'owner-1',
     strategyBucket,
+    initialCapital: contributedCapital,
+    additionalCapital: 0,
     contributedCapital,
     cumulativeNetRealizedPnl: availableProfitForWithdrawal,
     cumulativeProfitWithdrawals: 0,

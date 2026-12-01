@@ -9,6 +9,7 @@
 
 /** Explicit strategy bucket — alias for UI display and capital accounting. */
 export type StrategyBucket = 'INTRADAY' | 'SWING';
+export type CapitalStrategyView = StrategyBucket | 'COMBINED';
 
 /**
  * Maps trade_type from the trades table to the strategy bucket used for
@@ -66,6 +67,8 @@ export interface CapitalTransaction {
 export interface StrategyCapitalSummary {
   portfolioOwnerId: string;
   strategyBucket: StrategyBucket;
+  initialCapital: number;
+  additionalCapital: number;
   contributedCapital: number;
   cumulativeNetRealizedPnl: number;
   cumulativeProfitWithdrawals: number;
@@ -84,7 +87,7 @@ export interface OwnerCapitalSummary {
   relationshipLabel: string;
   // Core Couple's Capital metrics:
   investedCapital: number;           // Initial Capital + Additional Capital - Capital Withdrawals
-  availableProfit: number;           // Max(0, allTimeProfit - profitWithdrawn)
+  availableProfit: number;           // Sum of non-negative available profit per strategy bucket
   allTimeProfit: number;             // Lifetime cumulative net realized P&L from closed trades
   initialCapital: number;            // Initial capital set by admin
   additionalCapital: number;         // Additional money added

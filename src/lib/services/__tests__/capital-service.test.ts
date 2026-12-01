@@ -91,7 +91,7 @@ describe('calculateCapitalSummary — verified owner totals and ledger formulas'
     expect(summary.availableProfit).toBe(1_546);
   });
 
-  it('accounts for realized losses before computing available profit', () => {
+  it('keeps intraday and swing available profit independent when one bucket has a loss', () => {
     const summary = wifeSummary(
       [3_643, -380],
       [
@@ -101,7 +101,7 @@ describe('calculateCapitalSummary — verified owner totals and ledger formulas'
     );
 
     expect(summary.allTimeProfit).toBe(3_263);
-    expect(summary.availableProfit).toBe(1_200);
+    expect(summary.availableProfit).toBe(1_580);
   });
 
   it('reconciles the reviewed net P&L total against the two recorded withdrawals', () => {
@@ -159,7 +159,7 @@ describe('calculateCapitalSummary — verified owner totals and ledger formulas'
     expect(summary.availableProfit).toBe(3_326);
   });
 
-  it('isolates each owner when calculating profit and withdrawals', () => {
+  it('splits household intraday P&L equally while retaining swing P&L by trade owner', () => {
     const result = calculateCapitalSummary(
       'household-1',
       [husband, wife],
@@ -169,12 +169,72 @@ describe('calculateCapitalSummary — verified owner totals and ledger formulas'
       ],
       [
         transaction('wife-withdrawal', wife.id, 'PROFIT_WITHDRAWAL', 317),
-        transaction('husband-withdrawal', husband.id, 'PROFIT_WITHDRAWAL', 500),
+        transaction('husband-withdrawal', husband.id, 'PROFIT_WITHDRAWAL', 100),
       ]
     );
 
-    expect(result.owners.find((owner) => owner.portfolioOwnerId === wife.id)?.availableProfit).toBe(3_326);
-    expect(result.owners.find((owner) => owner.portfolioOwnerId === husband.id)?.availableProfit).toBe(200);
+    const wifeSummary = result.owners.find((owner) => owner.portfolioOwnerId === wife.id)!;
+    const husbandSummary = result.owners.find((owner) => owner.portfolioOwnerId === husband.id)!;
+    expect(wifeSummary.intraday.cumulativeNetRealizedPnl).toBe(350);
+    expect(husbandSummary.intraday.cumulativeNetRealizedPnl).toBe(350);
+    expect(wifeSummary.swing.cumulativeNetRealizedPnl).toBe(3_643);
+    expect(wifeSummary.availableProfit).toBe(3_676);
+    expect(husbandSummary.availableProfit).toBe(250);
+    expect(wifeSummary.allTimeProfit + husbandSummary.allTimeProfit).toBe(4_343);
+  });
+
+  it('shares intraday losses 50/50 and never applies them to swing P&L', () => {
+    const result = calculateCapitalSummary(
+      'household-1',
+      [husband, wife],
+      [
+        { portfolio_owner_id: wife.id, trade_type: 'INTRADAY', net_pnl: -400 },
+        { portfolio_owner_id: husband.id, trade_type: 'DELIVERY', net_pnl: 900 },
+      ]
+    );
+    const wifeSummary = result.owners.find((owner) => owner.portfolioOwnerId === wife.id)!;
+    const husbandSummary = result.owners.find((owner) => owner.portfolioOwnerId === husband.id)!;
+
+    expect(wifeSummary.intraday.cumulativeNetRealizedPnl).toBe(-200);
+    expect(husbandSummary.intraday.cumulativeNetRealizedPnl).toBe(-200);
+    expect(husbandSummary.swing.cumulativeNetRealizedPnl).toBe(900);
+    expect(wifeSummary.swing.cumulativeNetRealizedPnl).toBe(0);
+    expect(wifeSummary.allTimeProfit + husbandSummary.allTimeProfit).toBe(500);
+  });
+
+  it('tracks initial and added capital independently for each owner and strategy', () => {
+    const result = calculateCapitalSummary(
+      'household-1',
+      [husband, wife],
+      [],
+      [
+        transaction('h-intraday-initial', husband.id, 'INITIAL_ALLOCATION', 10_000, { strategy_bucket: 'INTRADAY' }),
+        transaction('h-swing-initial', husband.id, 'INITIAL_ALLOCATION', 20_000, { strategy_bucket: 'SWING' }),
+        transaction('w-swing-add', wife.id, 'CAPITAL_CONTRIBUTION', 3_000, { strategy_bucket: 'SWING' }),
+      ]
+    );
+    const husbandSummary = result.owners.find((owner) => owner.portfolioOwnerId === husband.id)!;
+    const wifeSummary = result.owners.find((owner) => owner.portfolioOwnerId === wife.id)!;
+
+    expect(husbandSummary.intraday.initialCapital).toBe(10_000);
+    expect(husbandSummary.swing.initialCapital).toBe(20_000);
+    expect(wifeSummary.intraday.contributedCapital).toBe(0);
+    expect(wifeSummary.swing.additionalCapital).toBe(3_000);
+    expect(wifeSummary.swing.contributedCapital).toBe(3_000);
+  });
+
+  it('keeps odd-paise intraday splits conserved across household totals', () => {
+    const result = calculateCapitalSummary(
+      'household-1',
+      [husband, wife],
+      [{ portfolio_owner_id: wife.id, trade_type: 'INTRADAY', net_pnl: 100.01 }]
+    );
+
+    const husbandSummary = result.owners.find((owner) => owner.portfolioOwnerId === husband.id)!;
+    const wifeSummary = result.owners.find((owner) => owner.portfolioOwnerId === wife.id)!;
+    expect(husbandSummary.intraday.cumulativeNetRealizedPnl).toBe(50.01);
+    expect(wifeSummary.intraday.cumulativeNetRealizedPnl).toBe(50);
+    expect(result.combinedAllTimeProfit).toBe(100.01);
   });
 
   it('aggregates mixed intraday and delivery P&L without mixing bucket withdrawals', () => {
@@ -214,14 +274,16 @@ describe('calculateCapitalSummary — verified owner totals and ledger formulas'
     expect(summary.availableProfit).toBe(0.26);
   });
 
-  it('never reports negative available profit when losses or withdrawals exceed profit', () => {
+  it('keeps bucket availability non-negative without erasing other-bucket profit', () => {
     const summary = wifeSummary(
       [500, -1_000],
       [transaction('large-withdrawal', wife.id, 'PROFIT_WITHDRAWAL', 200)]
     );
 
     expect(summary.allTimeProfit).toBe(-500);
-    expect(summary.availableProfit).toBe(0);
+    expect(summary.availableProfit).toBe(300);
+    expect(summary.intraday.availableProfitForWithdrawal).toBe(300);
+    expect(summary.swing.availableProfitForWithdrawal).toBe(0);
   });
 });
 

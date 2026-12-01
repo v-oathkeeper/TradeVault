@@ -25,7 +25,11 @@ export const GET = withAuthError(async (req: NextRequest) => {
   const { searchParams } = new URL(req.url);
 
   const portfolioOwnerId = searchParams.get('portfolioOwnerId') ?? undefined;
-  const strategyBucket = (searchParams.get('strategyBucket') as StrategyBucket) ?? undefined;
+  const rawStrategyBucket = searchParams.get('strategyBucket');
+  if (rawStrategyBucket && !['INTRADAY', 'SWING'].includes(rawStrategyBucket)) {
+    return NextResponse.json({ error: 'strategyBucket must be INTRADAY or SWING' }, { status: 400 });
+  }
+  const strategyBucket = rawStrategyBucket as StrategyBucket | null ?? undefined;
   const limit = parseInt(searchParams.get('limit') ?? '50', 10);
   const offset = parseInt(searchParams.get('offset') ?? '0', 10);
 

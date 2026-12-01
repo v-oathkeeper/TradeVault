@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { formatINR } from '@/lib/utils';
-import type { CapitalTransaction } from '@/types/capital';
+import type { CapitalStrategyView, CapitalTransaction } from '@/types/capital';
 import { useUser } from '@/components/providers/UserContext';
 import { Calendar, User, Tag, FileText } from 'lucide-react';
 
@@ -17,11 +17,13 @@ const TX_TYPE_LABELS: Record<string, { label: string; color: string }> = {
 interface CapitalTransactionHistoryProps {
   transactions: CapitalTransaction[];
   total: number;
+  strategyView: CapitalStrategyView;
 }
 
 export function CapitalTransactionHistory({
   transactions,
   total,
+  strategyView,
 }: CapitalTransactionHistoryProps) {
   const { persons } = useUser();
 
@@ -34,7 +36,7 @@ export function CapitalTransactionHistory({
   if (transactions.length === 0) {
     return (
       <div className="rounded-2xl border border-dashed border-[var(--border)] p-8 text-center text-sm text-[var(--muted)]">
-        No capital transactions recorded yet.
+        No {strategyView === 'COMBINED' ? '' : `${strategyView === 'INTRADAY' ? 'intraday' : 'swing'} `}capital transactions recorded yet.
       </div>
     );
   }
@@ -42,7 +44,9 @@ export function CapitalTransactionHistory({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-[var(--foreground)]">Transaction History</h3>
+        <h3 className="text-sm font-semibold text-[var(--foreground)]">
+          {strategyView === 'COMBINED' ? 'Combined' : strategyView === 'INTRADAY' ? 'Intraday' : 'Swing'} Transaction History
+        </h3>
         <span className="text-xs text-[var(--muted)]">{total} transactions</span>
       </div>
 
@@ -75,6 +79,9 @@ export function CapitalTransactionHistory({
                     {/* Transaction Type Badge */}
                     <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${typeInfo.color}`}>
                       {typeInfo.label}
+                    </span>
+                    <span className="text-[10px] font-semibold text-[var(--muted)] bg-[var(--background)] px-2 py-0.5 rounded-full border border-[var(--border)]">
+                      {tx.strategyBucket === 'SWING' ? 'Swing' : 'Intraday'}
                     </span>
 
                     {isReversal && (

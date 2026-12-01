@@ -5,12 +5,14 @@ import { X, PlusCircle, AlertCircle, User, ArrowUpCircle } from 'lucide-react';
 import { formatINR } from '@/lib/utils';
 import { useUser } from '@/components/providers/UserContext';
 import { toast } from 'sonner';
+import type { StrategyBucket } from '@/types/capital';
 
 interface AddMoneyModalProps {
   open: boolean;
   onClose: () => void;
   onSuccess: () => void;
   preselectedOwnerId?: string;
+  initialStrategyBucket?: StrategyBucket;
 }
 
 export function AddMoneyModal({
@@ -18,11 +20,13 @@ export function AddMoneyModal({
   onClose,
   onSuccess,
   preselectedOwnerId,
+  initialStrategyBucket,
 }: AddMoneyModalProps) {
   const { persons } = useUser();
   const today = new Date().toISOString().split('T')[0];
 
   const [ownerId, setOwnerId] = useState(preselectedOwnerId || persons[0]?.id || '');
+  const [strategyBucket, setStrategyBucket] = useState<StrategyBucket | ''>(initialStrategyBucket ?? '');
   const [amount, setAmount] = useState('');
   const [notes, setNotes] = useState('');
   const [txDate, setTxDate] = useState(today);
@@ -33,11 +37,12 @@ export function AddMoneyModal({
     if (open) {
       if (preselectedOwnerId) setOwnerId(preselectedOwnerId);
       else if (persons[0]?.id) setOwnerId(persons[0].id);
+      setStrategyBucket(initialStrategyBucket ?? '');
       setAmount('');
       setNotes('');
       setError('');
     }
-  }, [open, preselectedOwnerId, persons]);
+  }, [open, preselectedOwnerId, initialStrategyBucket, persons]);
 
   if (!open) return null;
 
@@ -49,6 +54,10 @@ export function AddMoneyModal({
       setError('Please enter a valid positive amount.');
       return;
     }
+    if (!strategyBucket) {
+      setError('Select a strategy for these funds.');
+      return;
+    }
     if (!ownerId) {
       setError('Please select Husband or Wife.');
       return;
@@ -58,13 +67,13 @@ export function AddMoneyModal({
     setError('');
 
     try {
-      const idempotencyKey = `add-${ownerId}-${Date.now()}`;
+      const idempotencyKey = `add-${ownerId}-${strategyBucket}-${Date.now()}`;
       const res = await fetch('/api/capital/transactions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           portfolioOwnerId: ownerId,
-          strategyBucket: 'INTRADAY',
+          strategyBucket,
           txType: 'CAPITAL_CONTRIBUTION',
           amount: numAmount,
           txDate,
@@ -99,7 +108,7 @@ export function AddMoneyModal({
             </div>
             <div>
               <h3 className="text-base font-bold text-[var(--foreground)]">Add Money</h3>
-              <p className="text-xs text-[var(--muted)]">Deposit capital to increase invested capital</p>
+              <p className="text-xs text-[var(--muted)]">Add funds to the selected owner and strategy</p>
             </div>
           </div>
           <button
@@ -141,6 +150,22 @@ export function AddMoneyModal({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-[var(--foreground)]">Strategy</label>
+            <div className="grid grid-cols-2 gap-2">
+              {(['INTRADAY', 'SWING'] as const).map((bucket) => (
+                <button
+                  key={bucket}
+                  type="button"
+                  onClick={() => setStrategyBucket(bucket)}
+                  className={`rounded-2xl border px-3 py-2.5 text-xs font-semibold transition-colors ${strategyBucket === bucket ? 'border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted)]'}`}
+                >
+                  {bucket === 'INTRADAY' ? 'Intraday (MIS)' : 'Swing (CNC)'}
+                </button>
+              ))}
             </div>
           </div>
 

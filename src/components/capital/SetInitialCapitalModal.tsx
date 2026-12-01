@@ -5,27 +5,34 @@ import { X, Sparkles, CheckCircle2, AlertCircle, Heart } from 'lucide-react';
 import { formatINR } from '@/lib/utils';
 import { useUser } from '@/components/providers/UserContext';
 import { toast } from 'sonner';
+import type { CapitalStrategyView } from '@/types/capital';
 
 interface SetInitialCapitalModalProps {
   open: boolean;
   onClose: () => void;
   onSuccess: () => void;
-  husbandInitial?: number;
-  wifeInitial?: number;
+  husbandIntradayInitial?: number;
+  husbandSwingInitial?: number;
+  wifeIntradayInitial?: number;
+  wifeSwingInitial?: number;
   husbandId?: string;
   wifeId?: string;
+  strategyView: CapitalStrategyView;
 }
 
 export function SetInitialCapitalModal({
   open,
   onClose,
   onSuccess,
-  husbandInitial = 0,
-  wifeInitial = 0,
+  husbandIntradayInitial = 0,
+  husbandSwingInitial = 0,
+  wifeIntradayInitial = 0,
+  wifeSwingInitial = 0,
   husbandId,
   wifeId,
+  strategyView,
 }: SetInitialCapitalModalProps) {
-  const { persons, householdId } = useUser();
+  const { persons } = useUser();
 
   const husband = persons.find(
     (p) =>
@@ -41,35 +48,59 @@ export function SetInitialCapitalModal({
       p.relationshipLabel.toLowerCase().includes('spouse')
   ) || persons[1];
 
-  const [husbandAmount, setHusbandAmount] = useState(husbandInitial > 0 ? String(husbandInitial) : '');
-  const [wifeAmount, setWifeAmount] = useState(wifeInitial > 0 ? String(wifeInitial) : '');
+  const [amounts, setAmounts] = useState({
+    husbandIntraday: '',
+    husbandSwing: '',
+    wifeIntraday: '',
+    wifeSwing: '',
+  });
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (open) {
-      setHusbandAmount(husbandInitial > 0 ? String(husbandInitial) : '');
-      setWifeAmount(wifeInitial > 0 ? String(wifeInitial) : '');
+      setAmounts({
+        husbandIntraday: husbandIntradayInitial > 0 ? String(husbandIntradayInitial) : '',
+        husbandSwing: husbandSwingInitial > 0 ? String(husbandSwingInitial) : '',
+        wifeIntraday: wifeIntradayInitial > 0 ? String(wifeIntradayInitial) : '',
+        wifeSwing: wifeSwingInitial > 0 ? String(wifeSwingInitial) : '',
+      });
       setError('');
     }
-  }, [open, husbandInitial, wifeInitial]);
+  }, [
+    open,
+    husbandIntradayInitial,
+    husbandSwingInitial,
+    wifeIntradayInitial,
+    wifeSwingInitial,
+  ]);
 
   if (!open) return null;
 
-  const hNum = parseFloat(husbandAmount) || 0;
-  const wNum = parseFloat(wifeAmount) || 0;
-  // Automatically calculate combined initial capital (non-editable)
-  const combinedTotal = hNum + wNum;
+  const allocationsDraft = [
+    { key: 'husbandIntraday', ownerId: husbandId || husband?.id, ownerName: husband?.displayName || 'Husband', strategyBucket: 'INTRADAY' as const, amount: amounts.husbandIntraday },
+    { key: 'husbandSwing', ownerId: husbandId || husband?.id, ownerName: husband?.displayName || 'Husband', strategyBucket: 'SWING' as const, amount: amounts.husbandSwing },
+    { key: 'wifeIntraday', ownerId: wifeId || wife?.id, ownerName: wife?.displayName || 'Wife', strategyBucket: 'INTRADAY' as const, amount: amounts.wifeIntraday },
+    { key: 'wifeSwing', ownerId: wifeId || wife?.id, ownerName: wife?.displayName || 'Wife', strategyBucket: 'SWING' as const, amount: amounts.wifeSwing },
+  ];
+  const enteredAmounts = allocationsDraft.filter((allocation) =>
+    allocation.amount !== '' && (strategyView === 'COMBINED' || allocation.strategyBucket === strategyView)
+  );
+  const combinedTotal = enteredAmounts.reduce((sum, allocation) => sum + Number(allocation.amount), 0);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (hNum < 0 || wNum < 0) {
-      setError('Capital amounts cannot be negative.');
+    if (enteredAmounts.some((allocation) => !Number.isFinite(Number(allocation.amount)) || Number(allocation.amount) < 0)) {
+      setError('Capital amounts must be finite and cannot be negative.');
       return;
     }
-    if (husbandAmount === '' && wifeAmount === '') {
-      setError('Please enter an initial capital amount for Husband or Wife.');
+    if (enteredAmounts.length === 0) {
+      setError('Enter an amount for at least one owner and strategy.');
+      return;
+    }
+    if (enteredAmounts.some((allocation) => !allocation.ownerId)) {
+      setError('A selected capital amount is missing its portfolio owner.');
       return;
     }
 
@@ -77,26 +108,12 @@ export function SetInitialCapitalModal({
     setError('');
 
     try {
-      const targetHusbandId = husbandId || husband?.id;
-      const targetWifeId = wifeId || wife?.id;
-
-      const allocations: { portfolioOwnerId: string; amount: number; notes: string }[] = [];
-
-      if (targetHusbandId && husbandAmount !== '') {
-        allocations.push({
-          portfolioOwnerId: targetHusbandId,
-          amount: hNum,
-          notes: notes || 'Initial capital allocation for Husband',
-        });
-      }
-
-      if (targetWifeId && wifeAmount !== '') {
-        allocations.push({
-          portfolioOwnerId: targetWifeId,
-          amount: wNum,
-          notes: notes || 'Initial capital allocation for Wife',
-        });
-      }
+      const allocations = enteredAmounts.map((allocation) => ({
+        portfolioOwnerId: allocation.ownerId!,
+        strategyBucket: allocation.strategyBucket,
+        amount: Number(allocation.amount),
+        notes: notes || `${allocation.ownerName} ${allocation.strategyBucket.toLowerCase()} initial allocation`,
+      }));
 
       const res = await fetch('/api/capital/initial', {
         method: 'POST',
@@ -108,7 +125,7 @@ export function SetInitialCapitalModal({
         throw new Error(errData.error || 'Failed to set initial capital');
       }
 
-      toast.success('Initial invested capital set successfully!');
+      toast.success('Strategy capital allocations saved.');
       onSuccess();
       onClose();
     } catch (err) {
@@ -120,7 +137,7 @@ export function SetInitialCapitalModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-      <div className="w-full max-w-lg rounded-3xl bg-[var(--card)] border border-[var(--border)] shadow-2xl overflow-hidden p-6 space-y-6 animate-scale-in">
+      <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-[var(--card)] border border-[var(--border)] shadow-2xl p-5 sm:p-6 space-y-5 animate-scale-in">
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-[var(--border)]">
           <div className="flex items-center gap-2.5">
@@ -128,8 +145,14 @@ export function SetInitialCapitalModal({
               <Heart className="w-4 h-4 fill-current animate-heart-beat" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-[var(--foreground)]">Set Initial Invested Capital</h3>
-              <p className="text-xs text-[var(--muted)]">Set separate starting capital for Husband and Wife</p>
+              <h3 className="text-base font-bold text-[var(--foreground)]">
+                {strategyView === 'COMBINED' ? 'Set Strategy Capital' : `Set ${strategyView === 'INTRADAY' ? 'Intraday' : 'Swing'} Capital`}
+              </h3>
+              <p className="text-xs text-[var(--muted)]">
+                {strategyView === 'COMBINED'
+                  ? 'Set each owner’s starting capital separately for intraday and swing.'
+                  : `Set each owner’s starting ${strategyView === 'INTRADAY' ? 'intraday' : 'swing'} capital.`}
+              </p>
             </div>
           </div>
           <button
@@ -149,47 +172,49 @@ export function SetInitialCapitalModal({
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Husband initial capital */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-[var(--foreground)] flex items-center justify-between">
-              <span>Husband's Initial Capital (₹)</span>
-              {hNum > 0 && <span className="text-[11px] font-mono text-rose-500">{formatINR(hNum)}</span>}
-            </label>
-            <input
-              type="number"
-              step="any"
-              min="0"
-              placeholder="e.g. 500000"
-              value={husbandAmount}
-              onChange={(e) => setHusbandAmount(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-2xl bg-[var(--background)] border border-[var(--border)] text-sm font-mono text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-rose-500/30"
-            />
-          </div>
-
-          {/* Wife initial capital */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-[var(--foreground)] flex items-center justify-between">
-              <span>Wife's Initial Capital (₹)</span>
-              {wNum > 0 && <span className="text-[11px] font-mono text-rose-500">{formatINR(wNum)}</span>}
-            </label>
-            <input
-              type="number"
-              step="any"
-              min="0"
-              placeholder="e.g. 500000"
-              value={wifeAmount}
-              onChange={(e) => setWifeAmount(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-2xl bg-[var(--background)] border border-[var(--border)] text-sm font-mono text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-rose-500/30"
-            />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {[
+              { id: husbandId || husband?.id, name: husband?.displayName || 'Husband', keys: ['husbandIntraday', 'husbandSwing'] as const },
+              { id: wifeId || wife?.id, name: wife?.displayName || 'Wife', keys: ['wifeIntraday', 'wifeSwing'] as const },
+            ].map((owner) => (
+              <section key={owner.id ?? owner.name} className="rounded-2xl border border-[var(--border)] bg-[var(--background)] p-3.5 space-y-3">
+                <h4 className="text-sm font-bold text-[var(--foreground)]">{owner.name}</h4>
+                {owner.keys
+                  .filter((key) => strategyView === 'COMBINED' || (key.toLowerCase().endsWith('intraday') ? 'INTRADAY' : 'SWING') === strategyView)
+                  .map((key) => {
+                  const strategy = key.toLowerCase().endsWith('intraday') ? 'INTRADAY' : 'SWING';
+                  const value = amounts[key];
+                  return (
+                    <div key={key} className="space-y-1.5">
+                      <label htmlFor={`initial-capital-${key}`} className="flex items-center justify-between text-xs font-semibold text-[var(--muted)]">
+                        <span>{strategy === 'INTRADAY' ? 'Intraday (MIS)' : 'Swing (CNC)'}</span>
+                        {value !== '' && Number(value) > 0 && <span className="font-mono text-rose-500">{formatINR(Number(value))}</span>}
+                      </label>
+                      <input
+                        id={`initial-capital-${key}`}
+                        type="number"
+                        inputMode="decimal"
+                        step="0.01"
+                        min="0"
+                        placeholder="Enter starting capital"
+                        value={value}
+                        onChange={(event) => setAmounts((current) => ({ ...current, [key]: event.target.value }))}
+                        className="w-full rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 py-2.5 text-sm font-mono text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-rose-500/30"
+                      />
+                    </div>
+                  );
+                })}
+              </section>
+            ))}
           </div>
 
           {/* Combined initial capital: automatically calculated, non-editable */}
           <div className="p-4 rounded-2xl bg-gradient-to-br from-rose-500/5 via-champagne-500/5 to-lavender-500/5 border border-rose-500/20 flex items-center justify-between">
             <div>
               <p className="text-[11px] font-semibold text-[var(--muted)] uppercase tracking-wider">
-                Combined Initial Capital (Automatic)
+                Combined Capital Changes
               </p>
-              <p className="text-xs text-[var(--muted)]">Calculated automatically • Non-editable</p>
+              <p className="text-xs text-[var(--muted)]">Sum of the amounts entered above</p>
             </div>
             <div className="text-right">
               <span className="text-lg font-bold font-mono text-rose-600 dark:text-rose-400">

@@ -1,7 +1,7 @@
 'use client';
 
 import { RecordWithdrawalModal } from '@/components/capital/RecordWithdrawalModal';
-import type { HouseholdCapitalSummary, OwnerCapitalSummary } from '@/types/capital';
+import type { HouseholdCapitalSummary, OwnerCapitalSummary, StrategyBucket } from '@/types/capital';
 
 interface WithdrawMoneyModalProps {
   open: boolean;
@@ -10,6 +10,7 @@ interface WithdrawMoneyModalProps {
   summary?: HouseholdCapitalSummary;
   preselectedOwnerId?: string;
   defaultWithdrawalType?: 'PROFIT' | 'CAPITAL';
+  defaultStrategyBucket?: StrategyBucket;
 }
 
 const EMPTY_OWNERS: OwnerCapitalSummary[] = [];
@@ -21,6 +22,7 @@ export function WithdrawMoneyModal({
   summary,
   preselectedOwnerId,
   defaultWithdrawalType = 'PROFIT',
+  defaultStrategyBucket,
 }: WithdrawMoneyModalProps) {
   return (
     <RecordWithdrawalModal
@@ -28,6 +30,7 @@ export function WithdrawMoneyModal({
       owners={summary?.owners ?? EMPTY_OWNERS}
       initialOwnerId={preselectedOwnerId}
       defaultWithdrawalType={defaultWithdrawalType}
+      defaultStrategyBucket={defaultStrategyBucket}
       onClose={onClose}
       onSuccess={onSuccess}
     />

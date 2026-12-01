@@ -26,7 +26,8 @@ import { useCapitalData } from '@/lib/hooks/useCapitalData';
 import { calculatePortfolioCapitalMetrics } from '@/lib/capital/portfolio-metrics';
 import { formatDate, formatINR } from '@/lib/utils';
 import type { Trade, MonthlyPnl } from '@/types/app';
-import type { HouseholdCapitalSummary } from '@/types/capital';
+import { tradeTypeToStrategyBucket } from '@/types/capital';
+import type { CapitalStrategyView, HouseholdCapitalSummary, StrategyBucket } from '@/types/capital';
 
 const monthKeyFormatter = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Kolkata',
@@ -146,6 +147,7 @@ export function DashboardClient({
       initialTrades.map((trade) => ({
         portfolioOwnerId: trade.portfolioOwnerId,
         status: trade.status,
+        strategyBucket: tradeTypeToStrategyBucket(trade.tradeType),
         entryPrice: trade.entryPrice,
         quantity: trade.quantity,
       }))
@@ -158,6 +160,9 @@ export function DashboardClient({
   const [showSetInitialCapital, setShowSetInitialCapital] = useState(false);
   const [showImportTrade, setShowImportTrade] = useState(false);
   const [showSaveCelebration, setShowSaveCelebration] = useState(false);
+  const [capitalStrategyView, setCapitalStrategyView] = useState<CapitalStrategyView>('COMBINED');
+  const defaultCapitalStrategyBucket: StrategyBucket | undefined =
+    capitalStrategyView === 'COMBINED' ? undefined : capitalStrategyView;
 
   // Apply the dashboard's portfolio and date filters consistently to its KPIs,
   // charts, and recent activity. Closed trades are dated by their exit; open
@@ -371,17 +376,52 @@ export function DashboardClient({
             Capital by portfolio owner
           </h3>
           <p className="text-xs text-[var(--muted)]">
-            Current capital = capital set + net realized P&amp;L. Available to invest subtracts open-position cost.
+            {capitalStrategyView === 'COMBINED'
+              ? 'Combined owner balances and the Intraday and Swing breakdowns.'
+              : capitalStrategyView === 'INTRADAY'
+                ? 'Intraday capital by owner. Intraday net P&L is shared 50/50.'
+                : 'Swing capital by owner. Swing net P&L stays with the trade owner.'}
           </p>
+        </div>
+        <div className="grid w-full grid-cols-3 gap-1 rounded-2xl border border-[var(--border)] bg-[var(--background)] p-1 text-xs font-semibold sm:w-fit">
+          {([
+            { id: 'COMBINED', label: 'Combined' },
+            { id: 'INTRADAY', label: 'Intraday' },
+            { id: 'SWING', label: 'Swing' },
+          ] as const).map((view) => (
+            <button
+              key={view.id}
+              type="button"
+              onClick={() => setCapitalStrategyView(view.id)}
+              aria-pressed={capitalStrategyView === view.id}
+              className={`min-h-10 rounded-xl px-3 py-2 transition-all sm:px-5 ${capitalStrategyView === view.id ? 'border border-[var(--border)] bg-[var(--card)] font-bold text-rose-500 shadow-sm' : 'text-[var(--muted)] hover:text-[var(--foreground)]'}`}
+            >
+              {view.label}
+            </button>
+          ))}
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {portfolioMetrics.owners.map((owner) => {
-            const values = [
-              { label: 'Total capital set', value: owner.totalCapital },
-              { label: 'Invested in open positions', value: owner.investedAmount },
-              { label: 'Available to invest', value: owner.availableForInvestment },
-              { label: 'Current capital', value: owner.currentCapital },
-            ];
+            const strategyMetrics = capitalStrategyView === 'INTRADAY'
+              ? owner.strategyMetrics.intraday
+              : owner.strategyMetrics.swing;
+            const values = capitalStrategyView === 'COMBINED'
+              ? [
+                  { label: 'Total capital set', value: owner.totalCapital },
+                  { label: 'Invested in open positions', value: owner.investedAmount },
+                  { label: 'Available to invest', value: owner.availableForInvestment },
+                  { label: 'Current capital', value: owner.currentCapital },
+                ]
+              : [
+                  { label: `${capitalStrategyView === 'INTRADAY' ? 'Intraday' : 'Swing'} capital set`, value: strategyMetrics.initialCapital },
+                  { label: 'Invested in open positions', value: strategyMetrics.investedAmount },
+                  { label: 'Available to invest', value: strategyMetrics.availableForInvestment },
+                  { label: 'Current capital', value: strategyMetrics.currentCapital },
+                ];
+            const strategyCards = ([
+              { id: 'INTRADAY' as const, bucket: 'Intraday (MIS)', data: owner.intraday, note: 'Net P&L shared 50/50' },
+              { id: 'SWING' as const, bucket: 'Swing (CNC)', data: owner.swing, note: 'P&L follows trade owner' },
+            ]).filter(({ id }) => capitalStrategyView === 'COMBINED' || id === capitalStrategyView);
 
             return (
               <article
@@ -400,6 +440,30 @@ export function DashboardClient({
                       <span className={`mt-1 block break-words font-mono text-sm font-bold tabular-nums ${item.label === 'Available to invest' && item.value < 0 ? 'text-rose-500 dark:text-rose-400' : 'text-[var(--foreground)]'}`}>
                         {formatINR(item.value)}
                       </span>
+                    </div>
+                  ))}
+                </div>
+                <div className={`mt-3 grid grid-cols-1 gap-2 ${capitalStrategyView === 'COMBINED' ? 'sm:grid-cols-2' : ''}`}>
+                  {strategyCards.map(({ bucket, data, note }) => (
+                    <div key={bucket} className="rounded-xl border border-[var(--border)] bg-[var(--background)] p-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-[11px] font-bold text-[var(--foreground)]">{bucket}</span>
+                        <span className="text-right text-[9px] leading-3 text-[var(--muted)]">{note}</span>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between text-[10px]">
+                        <span className="text-[var(--muted)]">Capital balance</span>
+                        <span className="font-mono font-semibold tabular-nums">{formatINR(data.contributedCapital)}</span>
+                      </div>
+                      <div className="mt-1 flex items-center justify-between text-[10px]">
+                        <span className="text-[var(--muted)]">Net P&amp;L</span>
+                        <span className={`font-mono font-semibold tabular-nums ${data.cumulativeNetRealizedPnl >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}`}>
+                          {data.cumulativeNetRealizedPnl >= 0 ? '+' : ''}{formatINR(data.cumulativeNetRealizedPnl)}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-center justify-between text-[10px]">
+                        <span className="text-[var(--muted)]">Profit withdrawable</span>
+                        <span className="font-mono font-semibold tabular-nums">{formatINR(data.availableProfitForWithdrawal)}</span>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -543,22 +607,27 @@ export function DashboardClient({
             onClose={() => setShowAddMoney(false)}
             onSuccess={handleMutationSuccess}
             preselectedOwnerId={selectedPersonId !== 'combined' ? selectedPersonId : undefined}
+            initialStrategyBucket={defaultCapitalStrategyBucket}
           />
           <WithdrawMoneyModal
             open={showWithdrawMoney}
             onClose={() => setShowWithdrawMoney(false)}
             onSuccess={handleMutationSuccess}
             summary={summary || capitalSummary}
+            defaultStrategyBucket={defaultCapitalStrategyBucket}
             preselectedOwnerId={selectedPersonId !== 'combined' ? selectedPersonId : undefined}
           />
           <SetInitialCapitalModal
             open={showSetInitialCapital}
             onClose={() => setShowSetInitialCapital(false)}
             onSuccess={handleMutationSuccess}
-            husbandInitial={husbandSummary?.initialCapital ?? 0}
-            wifeInitial={wifeSummary?.initialCapital ?? 0}
+            husbandIntradayInitial={husbandSummary?.intraday.initialCapital ?? 0}
+            husbandSwingInitial={husbandSummary?.swing.initialCapital ?? 0}
+            wifeIntradayInitial={wifeSummary?.intraday.initialCapital ?? 0}
+            wifeSwingInitial={wifeSummary?.swing.initialCapital ?? 0}
             husbandId={husbandSummary?.portfolioOwnerId}
             wifeId={wifeSummary?.portfolioOwnerId}
+            strategyView={capitalStrategyView}
           />
           <ImportTradeModal
             open={showImportTrade}

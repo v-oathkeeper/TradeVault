@@ -6,7 +6,7 @@
  * Key invariants:
  * - Realized net P&L is derived from trades.net_pnl (single source of truth).
  * - capital_transactions is append-only; corrections via reversal records.
- * - All math uses plain JS number arithmetic; monetary values are stored as NUMERIC(16,2).
+ * - Monetary calculations use Decimal; values are stored as NUMERIC(16,2).
  * - Strategy bucket mapping: INTRADAY → 'INTRADAY', DELIVERY → 'SWING'
  *
  * Formulas (per owner + strategy bucket):
@@ -32,6 +32,7 @@ import type {
 import { tradeTypeToStrategyBucket } from '@/types/capital';
 import { getWithdrawalLimit, isValidWithdrawalAmount } from '@/lib/capital/withdrawal';
 import type { OpenPositionInvestment } from '@/lib/capital/portfolio-metrics';
+import { findIntradayProfitShareOwners, splitIntradayPnl50_50 } from '@/lib/capital/intraday-pnl';
 import type { CapitalTransactionRow } from '@/types/database';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -69,6 +70,8 @@ function emptyStrategySummary(
   return {
     portfolioOwnerId,
     strategyBucket,
+    initialCapital: 0,
+    additionalCapital: 0,
     contributedCapital: 0,
     cumulativeNetRealizedPnl: 0,
     cumulativeProfitWithdrawals: 0,
@@ -89,22 +92,48 @@ export function calculateCapitalSummary(
   closedTrades: { portfolio_owner_id: string; trade_type: string; net_pnl: number | string | null }[],
   txRows?: CapitalTransactionRow[] | null
 ): HouseholdCapitalSummary {
-  // Aggregate trade P&L in memory: key = `${ownerId}_${strategyBucket}`
+  // Aggregate trade P&L in memory: key = `${ownerId}_${strategyBucket}`.
   const pnlMap = new Map<string, { netPnl: Decimal; count: number }>();
-  // Also total P&L per owner
   const ownerPnlMap = new Map<string, Decimal>();
+  const intradayShareOwners = findIntradayProfitShareOwners(persons);
+  let householdIntradayPnl = new Decimal(0);
+  let householdIntradayTradeCount = 0;
 
   for (const t of closedTrades) {
     if (t.net_pnl != null) {
       const bucket = tradeTypeToStrategyBucket(t.trade_type as 'INTRADAY' | 'DELIVERY');
+      const tradePnl = toDecimal(t.net_pnl);
+
+      if (bucket === 'INTRADAY' && intradayShareOwners) {
+        householdIntradayPnl = householdIntradayPnl.plus(tradePnl);
+        householdIntradayTradeCount += 1;
+        continue;
+      }
+
       const key = `${t.portfolio_owner_id}_${bucket}`;
       const existing = pnlMap.get(key) ?? { netPnl: new Decimal(0), count: 0 };
-      existing.netPnl = existing.netPnl.plus(toDecimal(t.net_pnl));
+      existing.netPnl = existing.netPnl.plus(tradePnl);
       existing.count += 1;
       pnlMap.set(key, existing);
 
       const ownerTotal = ownerPnlMap.get(t.portfolio_owner_id) ?? new Decimal(0);
-      ownerPnlMap.set(t.portfolio_owner_id, ownerTotal.plus(toDecimal(t.net_pnl)));
+      ownerPnlMap.set(t.portfolio_owner_id, ownerTotal.plus(tradePnl));
+    }
+  }
+
+  if (intradayShareOwners) {
+    const shares = splitIntradayPnl50_50(householdIntradayPnl);
+    for (const [ownerId, share] of [
+      [intradayShareOwners.husbandId, shares.husbandShare],
+      [intradayShareOwners.wifeId, shares.wifeShare],
+    ] as const) {
+      const key = `${ownerId}_INTRADAY`;
+      pnlMap.set(key, {
+        netPnl: toDecimal(share),
+        count: householdIntradayTradeCount,
+      });
+      const ownerTotal = ownerPnlMap.get(ownerId) ?? new Decimal(0);
+      ownerPnlMap.set(ownerId, ownerTotal.plus(toDecimal(share)));
     }
   }
 
@@ -195,6 +224,8 @@ export function calculateCapitalSummary(
       return {
         portfolioOwnerId: person.id,
         strategyBucket: bucket,
+        initialCapital: roundToINR(ledger.initialCapital).toNumber(),
+        additionalCapital: roundToINR(ledger.additionalCapital).toNumber(),
         contributedCapital: roundToINR(ledger.contributedCapital).toNumber(),
         cumulativeNetRealizedPnl: roundToINR(pnl.netPnl).toNumber(),
         cumulativeProfitWithdrawals: roundToINR(ledger.profitWithdrawals).toNumber(),
@@ -216,8 +247,9 @@ export function calculateCapitalSummary(
     const investedCapitalDec = ownerLedger.contributedCapital;
     // All-time Profit = Lifetime cumulative net realized P&L from completed trades
     const allTimeProfitDec = ownerPnl;
-    // Available Profit = Maximum of zero and (All-time Profit - Previous Profit Withdrawals)
-    const availableProfitDec = Decimal.max(0, allTimeProfitDec.minus(ownerLedger.profitWithdrawals));
+    // Keep withdrawal limits isolated by strategy, then total available balances.
+    const availableProfitDec = toDecimal(intraday.availableProfitForWithdrawal)
+      .plus(toDecimal(swing.availableProfitForWithdrawal));
     // Current total capital / equity
     const currentCapitalDec = investedCapitalDec.plus(allTimeProfitDec).minus(ownerLedger.profitWithdrawals);
 
@@ -421,6 +453,7 @@ export async function getCapitalPageData(
       .map((trade) => ({
         portfolioOwnerId: trade.portfolio_owner_id,
         status: 'OPEN',
+        strategyBucket: tradeTypeToStrategyBucket(trade.trade_type),
         entryPrice: Number(trade.entry_price),
         quantity: trade.quantity,
       }));
@@ -461,8 +494,10 @@ export async function getCapitalTransactions(
     if (options?.portfolioOwnerId) {
       query = query.eq('portfolio_owner_id', options.portfolioOwnerId);
     }
-    if (options?.strategyBucket) {
-      query = query.eq('strategy_bucket', options.strategyBucket);
+    if (options?.strategyBucket === 'INTRADAY') {
+      query = query.or('strategy_bucket.eq.INTRADAY,strategy_bucket.is.null');
+    } else if (options?.strategyBucket === 'SWING') {
+      query = query.eq('strategy_bucket', 'SWING');
     }
     if (options?.limit) {
       query = query.limit(options.limit);
@@ -648,16 +683,18 @@ export async function setInitialCapital(
   householdId: string,
   userId: string,
   portfolioOwnerId: string,
+  strategyBucket: StrategyBucket,
   amount: number,
   notes?: string
 ): Promise<CapitalTransaction | null> {
   const supabase = await createSupabaseServerClient();
   const today = new Date().toISOString().split('T')[0];
 
-  // 1. Fetch all INITIAL_ALLOCATION and reversal records for this owner
+  // Load initial allocations for this owner; null strategy rows are legacy
+  // intraday records and are treated as such by the summary calculation.
   const { data: allTx, error: fetchError } = await supabase
     .from('capital_transactions')
-    .select('id, tx_type, amount, reversal_of')
+    .select('id, tx_type, amount, reversal_of, strategy_bucket')
     .eq('household_id', householdId)
     .eq('portfolio_owner_id', portfolioOwnerId)
     .eq('tx_type', 'INITIAL_ALLOCATION');
@@ -674,7 +711,11 @@ export async function setInitialCapital(
 
   // Active initial allocations (not reversed, not a reversal record)
   const activeInitialRecords = (allTx || []).filter(
-    (t) => t.tx_type === 'INITIAL_ALLOCATION' && !t.reversal_of && !reversedIds.has(t.id)
+    (t) =>
+      t.tx_type === 'INITIAL_ALLOCATION' &&
+      !t.reversal_of &&
+      !reversedIds.has(t.id) &&
+      (t.strategy_bucket ?? 'INTRADAY') === strategyBucket
   );
 
   // Batch reversal rows and the replacement allocation into one PostgREST
@@ -682,7 +723,7 @@ export async function setInitialCapital(
   const rowsToInsert = activeInitialRecords.map((existing) => ({
     household_id: householdId,
     portfolio_owner_id: portfolioOwnerId,
-    strategy_bucket: 'INTRADAY' as const,
+    strategy_bucket: strategyBucket,
     tx_type: 'INITIAL_ALLOCATION' as const,
     amount: existing.amount,
     tx_date: today,
@@ -695,12 +736,12 @@ export async function setInitialCapital(
     rowsToInsert.push({
       household_id: householdId,
       portfolio_owner_id: portfolioOwnerId,
-      strategy_bucket: 'INTRADAY',
+      strategy_bucket: strategyBucket,
       tx_type: 'INITIAL_ALLOCATION',
       amount,
       tx_date: today,
       created_by: userId,
-      notes: notes || `Initial invested capital set to ₹${amount.toLocaleString('en-IN')}`,
+      notes: notes || `${strategyBucket} initial capital set to ₹${amount.toLocaleString('en-IN')}`,
       reversal_of: null,
     });
   }

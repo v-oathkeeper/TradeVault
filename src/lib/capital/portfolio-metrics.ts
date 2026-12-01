@@ -1,14 +1,21 @@
 import { Decimal, roundToINR, toDecimal } from '@/lib/calculations/decimal-utils';
-import type { OwnerCapitalSummary } from '@/types/capital';
+import type { OwnerCapitalSummary, StrategyBucket, StrategyCapitalSummary } from '@/types/capital';
 
 export type CapitalOwnerBase = Pick<
   OwnerCapitalSummary,
-  'portfolioOwnerId' | 'displayName' | 'relationshipLabel' | 'initialCapital' | 'allTimeProfit'
+  | 'portfolioOwnerId'
+  | 'displayName'
+  | 'relationshipLabel'
+  | 'initialCapital'
+  | 'allTimeProfit'
+  | 'intraday'
+  | 'swing'
 >;
 
 export interface OpenPositionInvestment {
   portfolioOwnerId: string;
   status: string;
+  strategyBucket: StrategyBucket;
   entryPrice: number | string;
   quantity: number;
 }
@@ -18,6 +25,24 @@ export interface OwnerPortfolioCapitalMetrics extends CapitalOwnerBase {
   investedAmount: number;
   availableForInvestment: number;
   currentCapital: number;
+  strategyMetrics: {
+    intraday: StrategyAllocationMetrics;
+    swing: StrategyAllocationMetrics;
+  };
+}
+
+export interface StrategyAllocationMetrics {
+  strategyBucket: StrategyBucket;
+  initialCapital: number;
+  additionalCapital: number;
+  contributedCapital: number;
+  netRealizedPnl: number;
+  profitWithdrawn: number;
+  capitalWithdrawn: number;
+  profitAvailableForWithdrawal: number;
+  currentCapital: number;
+  investedAmount: number;
+  availableForInvestment: number;
 }
 
 export interface HouseholdPortfolioCapitalMetrics {
@@ -29,9 +54,10 @@ export interface HouseholdPortfolioCapitalMetrics {
 }
 
 /**
- * Derives the dashboard's allocation figures from the capital ledger and open
- * trades. Current capital follows the requested definition: initial capital
- * plus cumulative net realized P&L. Open-position cost is entry price × quantity.
+ * Derives owner and strategy allocation figures from the capital ledger and
+ * open trades. Owner-level current capital is initial capital plus cumulative
+ * net realized P&L; strategy-level current capital follows the strategy ledger.
+ * Open-position cost is entry price × quantity.
  */
 export function calculatePortfolioCapitalMetrics(
   owners: readonly CapitalOwnerBase[],
@@ -48,6 +74,37 @@ export function calculatePortfolioCapitalMetrics(
 
     const totalCapital = toDecimal(owner.initialCapital);
     const currentCapital = totalCapital.plus(toDecimal(owner.allTimeProfit));
+    const calculateStrategyMetrics = (
+      strategyBucket: StrategyBucket,
+      strategy: StrategyCapitalSummary
+    ): StrategyAllocationMetrics => {
+      const strategyInvested = positions.reduce((total, position) => {
+        if (
+          position.status !== 'OPEN' ||
+          position.portfolioOwnerId !== owner.portfolioOwnerId ||
+          position.strategyBucket !== strategyBucket
+        ) {
+          return total;
+        }
+
+        return total.plus(toDecimal(position.entryPrice).times(position.quantity));
+      }, new Decimal(0));
+      const strategyCurrent = toDecimal(strategy.currentCapital);
+
+      return {
+        strategyBucket,
+        initialCapital: strategy.initialCapital,
+        additionalCapital: strategy.additionalCapital,
+        contributedCapital: strategy.contributedCapital,
+        netRealizedPnl: strategy.cumulativeNetRealizedPnl,
+        profitWithdrawn: strategy.cumulativeProfitWithdrawals,
+        capitalWithdrawn: strategy.cumulativeCapitalWithdrawals,
+        profitAvailableForWithdrawal: strategy.availableProfitForWithdrawal,
+        currentCapital: strategy.currentCapital,
+        investedAmount: roundToINR(strategyInvested).toNumber(),
+        availableForInvestment: roundToINR(strategyCurrent.minus(strategyInvested)).toNumber(),
+      };
+    };
 
     return {
       ...owner,
@@ -55,6 +112,10 @@ export function calculatePortfolioCapitalMetrics(
       investedAmount: roundToINR(investedAmount).toNumber(),
       availableForInvestment: roundToINR(currentCapital.minus(investedAmount)).toNumber(),
       currentCapital: roundToINR(currentCapital).toNumber(),
+      strategyMetrics: {
+        intraday: calculateStrategyMetrics('INTRADAY', owner.intraday),
+        swing: calculateStrategyMetrics('SWING', owner.swing),
+      },
     };
   });
 

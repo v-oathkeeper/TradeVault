@@ -11,6 +11,7 @@ interface RecordWithdrawalModalProps {
   owners: OwnerCapitalSummary[];
   initialOwnerId?: string;
   defaultWithdrawalType?: 'PROFIT' | 'CAPITAL';
+  defaultStrategyBucket?: StrategyBucket;
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -20,13 +21,14 @@ export function RecordWithdrawalModal({
   owners,
   initialOwnerId,
   defaultWithdrawalType = 'PROFIT',
+  defaultStrategyBucket,
   onClose,
   onSuccess,
 }: RecordWithdrawalModalProps) {
   const today = new Date().toISOString().split('T')[0];
 
   const [ownerId, setOwnerId] = useState(initialOwnerId ?? owners[0]?.portfolioOwnerId ?? '');
-  const [strategyBucket, setStrategyBucket] = useState<StrategyBucket>('INTRADAY');
+  const [strategyBucket, setStrategyBucket] = useState<StrategyBucket>(defaultStrategyBucket ?? 'INTRADAY');
   const [withdrawalType, setWithdrawalType] = useState<'PROFIT' | 'CAPITAL'>(defaultWithdrawalType);
   const [amount, setAmount] = useState('');
   const [txDate, setTxDate] = useState(today);
@@ -46,7 +48,7 @@ export function RecordWithdrawalModal({
     const nextOwner = owners.find((owner) => owner.portfolioOwnerId === nextOwnerId);
     setOwnerId(nextOwnerId);
     setWithdrawalType(defaultWithdrawalType);
-    setStrategyBucket(getPreferredWithdrawalBucket(nextOwner, defaultWithdrawalType));
+    setStrategyBucket(defaultStrategyBucket ?? getPreferredWithdrawalBucket(nextOwner, defaultWithdrawalType));
     setAmount('');
     setTxDate(today);
     setNotes('');
@@ -55,7 +57,7 @@ export function RecordWithdrawalModal({
     setConfirmOpen(false);
     setOverrideConfirm(false);
     setOverrideReason('');
-  }, [open, initialOwnerId, defaultWithdrawalType, owners, today]);
+  }, [open, initialOwnerId, defaultWithdrawalType, defaultStrategyBucket, owners, today]);
 
   if (!open) return null;
 

@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, withAuthError } from '@/lib/auth/server-auth';
 import { setInitialCapital } from '@/lib/services/capital-service';
+import type { StrategyBucket } from '@/types/capital';
 
 export const POST = withAuthError(async (req: NextRequest) => {
   const ctx = await requireAdmin();
@@ -20,15 +21,20 @@ export const POST = withAuthError(async (req: NextRequest) => {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return NextResponse.json({ error: 'Request body must be an object' }, { status: 400 });
   }
-  const allocations = Array.isArray(body.allocations) ? body.allocations : [body];
+  const allocations: unknown[] = Array.isArray(body.allocations) ? body.allocations : [body];
+  const resolvedAllocations = allocations.map((item: any) => ({
+    ...item,
+    strategyBucket: item?.strategyBucket ?? 'INTRADAY',
+  }));
 
   if (
-    allocations.length === 0 ||
-    allocations.length > 20 ||
-    allocations.some(
+    resolvedAllocations.length === 0 ||
+    resolvedAllocations.length > 20 ||
+    resolvedAllocations.some(
       (item: any) =>
         typeof item?.portfolioOwnerId !== 'string' ||
         !item.portfolioOwnerId ||
+        !['INTRADAY', 'SWING'].includes(item.strategyBucket) ||
         typeof item.amount !== 'number' ||
         !Number.isFinite(item.amount) ||
         item.amount < 0 ||
@@ -41,10 +47,21 @@ export const POST = withAuthError(async (req: NextRequest) => {
     );
   }
 
-  const ownerIds = allocations.map((item: { portfolioOwnerId: string }) => item.portfolioOwnerId);
-  if (new Set(ownerIds).size !== ownerIds.length) {
-    return NextResponse.json({ error: 'Each owner can only be included once' }, { status: 400 });
+  const allocationKeys = resolvedAllocations.map(
+    (item: { portfolioOwnerId: string; strategyBucket: StrategyBucket }) =>
+      `${item.portfolioOwnerId}:${item.strategyBucket}`
+  );
+  if (new Set(allocationKeys).size !== allocationKeys.length) {
+    return NextResponse.json(
+      { error: 'Each owner and strategy can only be included once' },
+      { status: 400 }
+    );
   }
+  const ownerIds = [
+    ...new Set(
+      resolvedAllocations.map((item: { portfolioOwnerId: string }) => item.portfolioOwnerId)
+    ),
+  ];
 
   // Validate all owners in one query before writing any allocations.
   const { createSupabaseServerClient } = await import('@/lib/supabase/server');
@@ -68,8 +85,15 @@ export const POST = withAuthError(async (req: NextRequest) => {
 
   try {
     const transactions = await Promise.all(
-      allocations.map((item: { portfolioOwnerId: string; amount: number; notes?: string }) =>
-        setInitialCapital(ctx.householdId, ctx.user.id, item.portfolioOwnerId, item.amount, item.notes)
+      resolvedAllocations.map((item: { portfolioOwnerId: string; strategyBucket: StrategyBucket; amount: number; notes?: string }) =>
+        setInitialCapital(
+          ctx.householdId,
+          ctx.user.id,
+          item.portfolioOwnerId,
+          item.strategyBucket,
+          item.amount,
+          item.notes
+        )
       )
     );
     return NextResponse.json({ transactions }, { status: 200 });
