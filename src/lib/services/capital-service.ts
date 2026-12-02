@@ -71,6 +71,7 @@ function emptyStrategySummary(
     portfolioOwnerId,
     strategyBucket,
     initialCapital: 0,
+    openingCapital: 0,
     additionalCapital: 0,
     contributedCapital: 0,
     cumulativeNetRealizedPnl: 0,
@@ -79,6 +80,7 @@ function emptyStrategySummary(
     availableProfitForWithdrawal: 0,
     currentCapital: 0,
     closedTradeCount: 0,
+    hasCapitalHistory: false,
   };
 }
 
@@ -147,6 +149,12 @@ export function calculateCapitalSummary(
   }
   const ledgerMap = new Map<string, LedgerTotals>();
   const ownerLedgerMap = new Map<string, LedgerTotals>();
+  const capitalHistoryKeys = new Set<string>();
+
+  for (const tx of txRows ?? []) {
+    const bucket = tx.strategy_bucket || 'INTRADAY';
+    capitalHistoryKeys.add(`${tx.portfolio_owner_id}_${bucket}`);
+  }
 
   const initLedger = (): LedgerTotals => ({
     contributedCapital: new Decimal(0),
@@ -224,7 +232,8 @@ export function calculateCapitalSummary(
       return {
         portfolioOwnerId: person.id,
         strategyBucket: bucket,
-        initialCapital: roundToINR(ledger.initialCapital).toNumber(),
+        initialCapital: roundToINR(ledger.contributedCapital).toNumber(),
+        openingCapital: roundToINR(ledger.initialCapital).toNumber(),
         additionalCapital: roundToINR(ledger.additionalCapital).toNumber(),
         contributedCapital: roundToINR(ledger.contributedCapital).toNumber(),
         cumulativeNetRealizedPnl: roundToINR(pnl.netPnl).toNumber(),
@@ -233,6 +242,7 @@ export function calculateCapitalSummary(
         availableProfitForWithdrawal: roundToINR(availableProfit).toNumber(),
         currentCapital: roundToINR(currentCapital).toNumber(),
         closedTradeCount: pnl.count,
+        hasCapitalHistory: capitalHistoryKeys.has(key),
       };
     };
 
@@ -257,7 +267,7 @@ export function calculateCapitalSummary(
     const allTimeProfit = roundToINR(allTimeProfitDec).toNumber();
     const availableProfit = roundToINR(availableProfitDec).toNumber();
     const currentCapital = roundToINR(currentCapitalDec).toNumber();
-    const initialCapital = roundToINR(ownerLedger.initialCapital).toNumber();
+    const initialCapital = roundToINR(ownerLedger.contributedCapital).toNumber();
     const additionalCapital = roundToINR(ownerLedger.additionalCapital).toNumber();
     const profitWithdrawn = roundToINR(ownerLedger.profitWithdrawals).toNumber();
     const capitalWithdrawn = roundToINR(ownerLedger.capitalWithdrawals).toNumber();

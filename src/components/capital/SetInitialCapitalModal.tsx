@@ -15,6 +15,10 @@ interface SetInitialCapitalModalProps {
   husbandSwingInitial?: number;
   wifeIntradayInitial?: number;
   wifeSwingInitial?: number;
+  husbandIntradaySuggested?: number;
+  husbandSwingSuggested?: number;
+  wifeIntradaySuggested?: number;
+  wifeSwingSuggested?: number;
   husbandId?: string;
   wifeId?: string;
   strategyView: CapitalStrategyView;
@@ -28,6 +32,10 @@ export function SetInitialCapitalModal({
   husbandSwingInitial = 0,
   wifeIntradayInitial = 0,
   wifeSwingInitial = 0,
+  husbandIntradaySuggested = 0,
+  husbandSwingSuggested = 0,
+  wifeIntradaySuggested = 0,
+  wifeSwingSuggested = 0,
   husbandId,
   wifeId,
   strategyView,
@@ -60,11 +68,16 @@ export function SetInitialCapitalModal({
 
   useEffect(() => {
     if (open) {
+      const initialFieldValue = (openingAmount: number, suggestedAmount: number) => {
+        if (openingAmount > 0) return String(openingAmount);
+        return suggestedAmount > 0 ? String(suggestedAmount) : '';
+      };
+
       setAmounts({
-        husbandIntraday: husbandIntradayInitial > 0 ? String(husbandIntradayInitial) : '',
-        husbandSwing: husbandSwingInitial > 0 ? String(husbandSwingInitial) : '',
-        wifeIntraday: wifeIntradayInitial > 0 ? String(wifeIntradayInitial) : '',
-        wifeSwing: wifeSwingInitial > 0 ? String(wifeSwingInitial) : '',
+        husbandIntraday: initialFieldValue(husbandIntradayInitial, husbandIntradaySuggested),
+        husbandSwing: initialFieldValue(husbandSwingInitial, husbandSwingSuggested),
+        wifeIntraday: initialFieldValue(wifeIntradayInitial, wifeIntradaySuggested),
+        wifeSwing: initialFieldValue(wifeSwingInitial, wifeSwingSuggested),
       });
       setError('');
     }
@@ -74,6 +87,10 @@ export function SetInitialCapitalModal({
     husbandSwingInitial,
     wifeIntradayInitial,
     wifeSwingInitial,
+    husbandIntradaySuggested,
+    husbandSwingSuggested,
+    wifeIntradaySuggested,
+    wifeSwingSuggested,
   ]);
 
   if (!open) return null;
@@ -150,9 +167,12 @@ export function SetInitialCapitalModal({
               </h3>
               <p className="text-xs text-[var(--muted)]">
                 {strategyView === 'COMBINED'
-                  ? 'Set each owner’s starting capital separately for intraday and swing.'
-                  : `Set each owner’s starting ${strategyView === 'INTRADAY' ? 'intraday' : 'swing'} capital.`}
+                    ? 'Set each owner’s opening allocation separately for Intraday and Swing.'
+                    : `Set each owner’s opening ${strategyView === 'INTRADAY' ? 'Intraday' : 'Swing'} allocation.`}
               </p>
+                <p className="mt-1 max-w-xl text-[11px] leading-4 text-[var(--muted)]">
+                  Initial capital includes later additions and adjustments, less capital withdrawals. For strategies with no capital history, suggestions are prefilled with ₹10,000 per owner for Intraday and open Swing position cost. Review and save the suggestions.
+                </p>
             </div>
           </div>
           <button
@@ -212,9 +232,9 @@ export function SetInitialCapitalModal({
           <div className="p-4 rounded-2xl bg-gradient-to-br from-rose-500/5 via-champagne-500/5 to-lavender-500/5 border border-rose-500/20 flex items-center justify-between">
             <div>
               <p className="text-[11px] font-semibold text-[var(--muted)] uppercase tracking-wider">
-                Combined Capital Changes
+                Combined Opening Allocations
               </p>
-              <p className="text-xs text-[var(--muted)]">Sum of the amounts entered above</p>
+              <p className="text-xs text-[var(--muted)]">Sum of the opening allocations entered above</p>
             </div>
             <div className="text-right">
               <span className="text-lg font-bold font-mono text-rose-600 dark:text-rose-400">

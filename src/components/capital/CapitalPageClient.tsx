@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -18,6 +18,7 @@ import { CapitalTransactionHistory } from '@/components/capital/CapitalTransacti
 import { useCapitalData } from '@/lib/hooks/useCapitalData';
 import type { HouseholdCapitalSummary, CapitalTransaction, CapitalStrategyView, StrategyBucket } from '@/types/capital';
 import type { OpenPositionInvestment } from '@/lib/capital/portfolio-metrics';
+import { suggestOpeningCapital } from '@/lib/capital/initial-capital';
 
 const AddMoneyModal = dynamic(
   () => import('@/components/capital/AddMoneyModal').then((m) => m.AddMoneyModal),
@@ -95,6 +96,12 @@ export function CapitalPageClient({
   }, [invalidateCapitalCache, router]);
 
   const activeSummary = summary || initialSummary;
+  const openingCapitalSuggestions = useMemo(
+    () => suggestOpeningCapital(activeSummary.owners, initialOpenPositions),
+    [activeSummary.owners, initialOpenPositions]
+  );
+  const openingSuggestionFor = (ownerId?: string) =>
+    openingCapitalSuggestions.find((suggestion) => suggestion.portfolioOwnerId === ownerId);
   const transactionsQuery = useQuery<CapitalTransactionsPage>({
     queryKey: ['capital-transactions', strategyView],
     queryFn: async () => {
@@ -273,10 +280,14 @@ export function CapitalPageClient({
             open={showSetInitialCapital}
             onClose={() => setShowSetInitialCapital(false)}
             onSuccess={handleSuccess}
-            husbandIntradayInitial={husbandSummary?.intraday.initialCapital ?? 0}
-            husbandSwingInitial={husbandSummary?.swing.initialCapital ?? 0}
-            wifeIntradayInitial={wifeSummary?.intraday.initialCapital ?? 0}
-            wifeSwingInitial={wifeSummary?.swing.initialCapital ?? 0}
+            husbandIntradayInitial={husbandSummary?.intraday.openingCapital ?? 0}
+            husbandSwingInitial={husbandSummary?.swing.openingCapital ?? 0}
+            wifeIntradayInitial={wifeSummary?.intraday.openingCapital ?? 0}
+            wifeSwingInitial={wifeSummary?.swing.openingCapital ?? 0}
+            husbandIntradaySuggested={openingSuggestionFor(husbandSummary?.portfolioOwnerId)?.intraday ?? 0}
+            husbandSwingSuggested={openingSuggestionFor(husbandSummary?.portfolioOwnerId)?.swing ?? 0}
+            wifeIntradaySuggested={openingSuggestionFor(wifeSummary?.portfolioOwnerId)?.intraday ?? 0}
+            wifeSwingSuggested={openingSuggestionFor(wifeSummary?.portfolioOwnerId)?.swing ?? 0}
             husbandId={husbandSummary?.portfolioOwnerId}
             wifeId={wifeSummary?.portfolioOwnerId}
             strategyView={strategyView}

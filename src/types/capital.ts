@@ -67,7 +67,10 @@ export interface CapitalTransaction {
 export interface StrategyCapitalSummary {
   portfolioOwnerId: string;
   strategyBucket: StrategyBucket;
+  /** Current principal: opening allocation + additions/adjustments − capital withdrawals. */
   initialCapital: number;
+  /** Original active INITIAL_ALLOCATION amount, used by the opening-allocation editor. */
+  openingCapital: number;
   additionalCapital: number;
   contributedCapital: number;
   cumulativeNetRealizedPnl: number;
@@ -76,6 +79,8 @@ export interface StrategyCapitalSummary {
   availableProfitForWithdrawal: number;
   currentCapital: number;
   closedTradeCount: number;
+  /** True when any capital ledger transaction exists for this owner and strategy. */
+  hasCapitalHistory: boolean;
 }
 
 /**
@@ -86,10 +91,10 @@ export interface OwnerCapitalSummary {
   displayName: string;
   relationshipLabel: string;
   // Core Couple's Capital metrics:
-  investedCapital: number;           // Initial Capital + Additional Capital - Capital Withdrawals
+  investedCapital: number;           // Net principal: initial allocation + additions - capital withdrawals
   availableProfit: number;           // Sum of non-negative available profit per strategy bucket
   allTimeProfit: number;             // Lifetime cumulative net realized P&L from closed trades
-  initialCapital: number;            // Initial capital set by admin
+  initialCapital: number;            // Net principal after additions and capital withdrawals
   additionalCapital: number;         // Additional money added
   profitWithdrawn: number;           // Cumulative profit withdrawals
   capitalWithdrawn: number;          // Cumulative capital withdrawals

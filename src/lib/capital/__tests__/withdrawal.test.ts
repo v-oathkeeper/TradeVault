@@ -16,6 +16,7 @@ function strategy(
     portfolioOwnerId: 'owner-1',
     strategyBucket,
     initialCapital: contributedCapital,
+    openingCapital: contributedCapital,
     additionalCapital: 0,
     contributedCapital,
     cumulativeNetRealizedPnl: availableProfitForWithdrawal,
@@ -24,6 +25,7 @@ function strategy(
     availableProfitForWithdrawal,
     currentCapital: contributedCapital + availableProfitForWithdrawal,
     closedTradeCount: 0,
+    hasCapitalHistory: contributedCapital > 0,
   };
 }
 

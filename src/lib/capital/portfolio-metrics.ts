@@ -8,6 +8,7 @@ export type CapitalOwnerBase = Pick<
   | 'relationshipLabel'
   | 'initialCapital'
   | 'allTimeProfit'
+  | 'profitWithdrawn'
   | 'intraday'
   | 'swing'
 >;
@@ -34,6 +35,7 @@ export interface OwnerPortfolioCapitalMetrics extends CapitalOwnerBase {
 export interface StrategyAllocationMetrics {
   strategyBucket: StrategyBucket;
   initialCapital: number;
+  openingCapital: number;
   additionalCapital: number;
   contributedCapital: number;
   netRealizedPnl: number;
@@ -55,8 +57,8 @@ export interface HouseholdPortfolioCapitalMetrics {
 
 /**
  * Derives owner and strategy allocation figures from the capital ledger and
- * open trades. Owner-level current capital is initial capital plus cumulative
- * net realized P&L; strategy-level current capital follows the strategy ledger.
+ * open trades. Current capital includes realized P&L and subtracts profit
+ * withdrawals; strategy-level values follow the strategy ledger.
  * Open-position cost is entry price × quantity.
  */
 export function calculatePortfolioCapitalMetrics(
@@ -73,7 +75,9 @@ export function calculatePortfolioCapitalMetrics(
     }, new Decimal(0));
 
     const totalCapital = toDecimal(owner.initialCapital);
-    const currentCapital = totalCapital.plus(toDecimal(owner.allTimeProfit));
+    const currentCapital = totalCapital
+      .plus(toDecimal(owner.allTimeProfit))
+      .minus(toDecimal(owner.profitWithdrawn));
     const calculateStrategyMetrics = (
       strategyBucket: StrategyBucket,
       strategy: StrategyCapitalSummary
@@ -94,6 +98,7 @@ export function calculatePortfolioCapitalMetrics(
       return {
         strategyBucket,
         initialCapital: strategy.initialCapital,
+        openingCapital: strategy.openingCapital,
         additionalCapital: strategy.additionalCapital,
         contributedCapital: strategy.contributedCapital,
         netRealizedPnl: strategy.cumulativeNetRealizedPnl,

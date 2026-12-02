@@ -137,11 +137,29 @@ describe('calculateCapitalSummary — verified owner totals and ledger formulas'
       transaction('capital-withdrawal', wife.id, 'CAPITAL_WITHDRAWAL', 1_250),
     ]);
 
-    expect(summary.initialCapital).toBe(10_000);
+    expect(summary.initialCapital).toBe(11_250);
     expect(summary.additionalCapital).toBe(2_500);
     expect(summary.capitalWithdrawn).toBe(1_250);
     expect(summary.investedCapital).toBe(11_250);
+    expect(summary.intraday.openingCapital).toBe(10_000);
+    expect(summary.intraday.initialCapital).toBe(11_250);
     expect(summary.availableProfit).toBe(0);
+  });
+
+  it('updates initial and current capital for deposits and capital withdrawals, while profit withdrawals affect current only', () => {
+    const summary = wifeSummary([800], [
+      transaction('initial', wife.id, 'INITIAL_ALLOCATION', 10_000),
+      transaction('contribution', wife.id, 'CAPITAL_CONTRIBUTION', 2_000),
+      transaction('capital-withdrawal', wife.id, 'CAPITAL_WITHDRAWAL', 1_250),
+      transaction('profit-withdrawal', wife.id, 'PROFIT_WITHDRAWAL', 300),
+    ]);
+
+    expect(summary.initialCapital).toBe(10_750);
+    expect(summary.investedCapital).toBe(10_750);
+    expect(summary.totalCurrentCapital).toBe(11_250);
+    expect(summary.intraday.initialCapital).toBe(10_750);
+    expect(summary.intraday.currentCapital).toBe(11_250);
+    expect(summary.intraday.openingCapital).toBe(10_000);
   });
 
   it('ignores a transaction and its reversal without double-counting either', () => {
@@ -183,6 +201,26 @@ describe('calculateCapitalSummary — verified owner totals and ledger formulas'
     expect(wifeSummary.allTimeProfit + husbandSummary.allTimeProfit).toBe(4_343);
   });
 
+  it('adds each owner’s half of Intraday P&L to their ₹10,000 starting capital', () => {
+    const result = calculateCapitalSummary(
+      'household-1',
+      [husband, wife],
+      [{ portfolio_owner_id: wife.id, trade_type: 'INTRADAY', net_pnl: 700 }],
+      [
+        transaction('h-intraday-initial', husband.id, 'INITIAL_ALLOCATION', 10_000, { strategy_bucket: 'INTRADAY' }),
+        transaction('w-intraday-initial', wife.id, 'INITIAL_ALLOCATION', 10_000, { strategy_bucket: 'INTRADAY' }),
+      ]
+    );
+    const husbandSummary = result.owners.find((owner) => owner.portfolioOwnerId === husband.id)!;
+    const wifeSummary = result.owners.find((owner) => owner.portfolioOwnerId === wife.id)!;
+
+    expect(husbandSummary.intraday.initialCapital).toBe(10_000);
+    expect(wifeSummary.intraday.initialCapital).toBe(10_000);
+    expect(husbandSummary.intraday.currentCapital).toBe(10_350);
+    expect(wifeSummary.intraday.currentCapital).toBe(10_350);
+    expect(result.combinedCurrentCapital).toBe(20_700);
+  });
+
   it('shares intraday losses 50/50 and never applies them to swing P&L', () => {
     const result = calculateCapitalSummary(
       'household-1',
@@ -217,10 +255,14 @@ describe('calculateCapitalSummary — verified owner totals and ledger formulas'
     const wifeSummary = result.owners.find((owner) => owner.portfolioOwnerId === wife.id)!;
 
     expect(husbandSummary.intraday.initialCapital).toBe(10_000);
+    expect(husbandSummary.intraday.openingCapital).toBe(10_000);
     expect(husbandSummary.swing.initialCapital).toBe(20_000);
+    expect(husbandSummary.swing.openingCapital).toBe(20_000);
     expect(wifeSummary.intraday.contributedCapital).toBe(0);
     expect(wifeSummary.swing.additionalCapital).toBe(3_000);
     expect(wifeSummary.swing.contributedCapital).toBe(3_000);
+    expect(wifeSummary.swing.initialCapital).toBe(3_000);
+    expect(wifeSummary.swing.openingCapital).toBe(0);
   });
 
   it('keeps odd-paise intraday splits conserved across household totals', () => {

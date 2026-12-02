@@ -24,6 +24,8 @@ import { SuccessCelebration } from '@/components/ui/SuccessCelebration';
 import { useUser } from '@/components/providers/UserContext';
 import { useCapitalData } from '@/lib/hooks/useCapitalData';
 import { calculatePortfolioCapitalMetrics } from '@/lib/capital/portfolio-metrics';
+import { suggestOpeningCapital } from '@/lib/capital/initial-capital';
+import { filterTradesForStrategy } from '@/lib/dashboard/strategy-trades';
 import { formatDate, formatINR } from '@/lib/utils';
 import type { Trade, MonthlyPnl } from '@/types/app';
 import { tradeTypeToStrategyBucket } from '@/types/capital';
@@ -141,18 +143,25 @@ export function DashboardClient({
     invalidateCapitalCache,
   } = useCapitalData(capitalSummary);
 
-  const portfolioMetrics = useMemo(
-    () => calculatePortfolioCapitalMetrics(
-      summary?.owners ?? [],
-      initialTrades.map((trade) => ({
+  const capitalPositions = useMemo(
+    () => initialTrades.map((trade) => ({
         portfolioOwnerId: trade.portfolioOwnerId,
         status: trade.status,
         strategyBucket: tradeTypeToStrategyBucket(trade.tradeType),
         entryPrice: trade.entryPrice,
         quantity: trade.quantity,
-      }))
-    ),
-    [summary?.owners, initialTrades]
+      })),
+    [initialTrades]
+  );
+
+  const portfolioMetrics = useMemo(
+    () => calculatePortfolioCapitalMetrics(summary?.owners ?? [], capitalPositions),
+    [summary?.owners, capitalPositions]
+  );
+
+  const initialCapitalSuggestions = useMemo(
+    () => suggestOpeningCapital(summary?.owners ?? [], capitalPositions),
+    [summary?.owners, capitalPositions]
   );
 
   const [showAddMoney, setShowAddMoney] = useState(false);
@@ -183,6 +192,11 @@ export function DashboardClient({
       return timestamp >= rangeStart.getTime() && timestamp <= now.getTime();
     });
   }, [initialTrades, selectedPersonId, dateRange]);
+
+  const chartTrades = useMemo(
+    () => filterTradesForStrategy(filteredTrades, capitalStrategyView),
+    [filteredTrades, capitalStrategyView]
+  );
 
   // Compute trade KPIs (No R-Multiples!)
   const kpis = useMemo(() => {
@@ -218,7 +232,7 @@ export function DashboardClient({
 
   // Compute cumulative equity data for PortfolioChart
   const chartData: ChartDataPoint[] = useMemo(() => {
-    const closedTrades = [...filteredTrades]
+    const closedTrades = [...chartTrades]
       .filter((t) => t.status === 'CLOSED' && t.exitAt)
       .sort((a, b) => new Date(a.exitAt!).getTime() - new Date(b.exitAt!).getTime());
 
@@ -240,11 +254,11 @@ export function DashboardClient({
         cumulativeGrossPnl: Math.round(cumGross * 100) / 100,
       };
     });
-  }, [filteredTrades]);
+  }, [chartTrades]);
 
   // Compute monthly breakdown data for MonthlyBarChart
   const monthlyData: MonthlyPnl[] = useMemo(() => {
-    const closedTrades = filteredTrades.filter(
+    const closedTrades = chartTrades.filter(
       (t) => t.status === 'CLOSED' && t.exitAt
     );
 
@@ -284,10 +298,12 @@ export function DashboardClient({
     return Array.from(monthMap.entries())
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([, val]) => val);
-  }, [filteredTrades]);
+  }, [chartTrades]);
 
   const activeLabel = getPersonLabel(selectedPersonId);
   const isCombined = selectedPersonId === 'combined';
+  const openingSuggestionFor = (ownerId?: string) =>
+    initialCapitalSuggestions.find((suggestion) => suggestion.portfolioOwnerId === ownerId);
 
   const handleMutationSuccess = () => {
     invalidateCapitalCache();
@@ -407,15 +423,15 @@ export function DashboardClient({
               : owner.strategyMetrics.swing;
             const values = capitalStrategyView === 'COMBINED'
               ? [
-                  { label: 'Total capital set', value: owner.totalCapital },
+                  { label: 'Initial capital', value: owner.totalCapital },
                   { label: 'Invested in open positions', value: owner.investedAmount },
-                  { label: 'Available to invest', value: owner.availableForInvestment },
+                  { label: 'Unused capital', value: owner.availableForInvestment },
                   { label: 'Current capital', value: owner.currentCapital },
                 ]
               : [
-                  { label: `${capitalStrategyView === 'INTRADAY' ? 'Intraday' : 'Swing'} capital set`, value: strategyMetrics.initialCapital },
+                  { label: 'Initial capital', value: strategyMetrics.initialCapital },
                   { label: 'Invested in open positions', value: strategyMetrics.investedAmount },
-                  { label: 'Available to invest', value: strategyMetrics.availableForInvestment },
+                  { label: 'Unused capital', value: strategyMetrics.availableForInvestment },
                   { label: 'Current capital', value: strategyMetrics.currentCapital },
                 ];
             const strategyCards = ([
@@ -437,7 +453,7 @@ export function DashboardClient({
                       <span className="block text-[10px] font-semibold uppercase leading-4 text-[var(--muted)]">
                         {item.label}
                       </span>
-                      <span className={`mt-1 block break-words font-mono text-sm font-bold tabular-nums ${item.label === 'Available to invest' && item.value < 0 ? 'text-rose-500 dark:text-rose-400' : 'text-[var(--foreground)]'}`}>
+                      <span className={`mt-1 block break-words font-mono text-sm font-bold tabular-nums ${item.label === 'Unused capital' && item.value < 0 ? 'text-rose-500 dark:text-rose-400' : 'text-[var(--foreground)]'}`}>
                         {formatINR(item.value)}
                       </span>
                     </div>
@@ -451,7 +467,7 @@ export function DashboardClient({
                         <span className="text-right text-[9px] leading-3 text-[var(--muted)]">{note}</span>
                       </div>
                       <div className="mt-2 flex items-center justify-between text-[10px]">
-                        <span className="text-[var(--muted)]">Capital balance</span>
+                        <span className="text-[var(--muted)]">Initial capital</span>
                         <span className="font-mono font-semibold tabular-nums">{formatINR(data.contributedCapital)}</span>
                       </div>
                       <div className="mt-1 flex items-center justify-between text-[10px]">
@@ -479,7 +495,7 @@ export function DashboardClient({
         <div className="p-5 rounded-3xl bg-[var(--card)] border border-[var(--border)] shadow-sm space-y-2 hover:border-blue-300 dark:hover:border-blue-900/40 card-hover animate-slide-up stagger-1">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--muted)] uppercase tracking-wider">
-              Contributed Capital
+              Initial Capital
             </span>
             <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center">
               <Wallet className="w-4 h-4" />
@@ -488,7 +504,7 @@ export function DashboardClient({
           <p className="text-3xl font-bold font-mono text-[var(--foreground)] tabular-nums">
             {formatINR(currentViewData.investedCapital)}
           </p>
-          <p className="text-[11px] text-[var(--muted)]">Capital ledger balance after capital withdrawals</p>
+          <p className="text-[11px] text-[var(--muted)]">Opening capital plus additions, less capital withdrawals</p>
           <div className="text-[11px] text-[var(--muted)] pt-1 flex items-center justify-between border-t border-[var(--border)] mt-2">
             {isCombined ? (
               <>
@@ -496,7 +512,7 @@ export function DashboardClient({
                 <span>{wifeSummary ? getPersonLabel(wifeSummary.portfolioOwnerId) : 'Portfolio 2'}: {formatINR(wifeSummary?.investedCapital ?? 0)}</span>
               </>
             ) : (
-              <span>Initial: {formatINR(currentViewData.initialCapital)}</span>
+              <span>Added: {formatINR(currentViewData.additionalCapital)}</span>
             )}
           </div>
         </div>
@@ -621,10 +637,14 @@ export function DashboardClient({
             open={showSetInitialCapital}
             onClose={() => setShowSetInitialCapital(false)}
             onSuccess={handleMutationSuccess}
-            husbandIntradayInitial={husbandSummary?.intraday.initialCapital ?? 0}
-            husbandSwingInitial={husbandSummary?.swing.initialCapital ?? 0}
-            wifeIntradayInitial={wifeSummary?.intraday.initialCapital ?? 0}
-            wifeSwingInitial={wifeSummary?.swing.initialCapital ?? 0}
+            husbandIntradayInitial={husbandSummary?.intraday.openingCapital ?? 0}
+            husbandSwingInitial={husbandSummary?.swing.openingCapital ?? 0}
+            wifeIntradayInitial={wifeSummary?.intraday.openingCapital ?? 0}
+            wifeSwingInitial={wifeSummary?.swing.openingCapital ?? 0}
+            husbandIntradaySuggested={openingSuggestionFor(husbandSummary?.portfolioOwnerId)?.intraday ?? 0}
+            husbandSwingSuggested={openingSuggestionFor(husbandSummary?.portfolioOwnerId)?.swing ?? 0}
+            wifeIntradaySuggested={openingSuggestionFor(wifeSummary?.portfolioOwnerId)?.intraday ?? 0}
+            wifeSwingSuggested={openingSuggestionFor(wifeSummary?.portfolioOwnerId)?.swing ?? 0}
             husbandId={husbandSummary?.portfolioOwnerId}
             wifeId={wifeSummary?.portfolioOwnerId}
             strategyView={capitalStrategyView}

@@ -126,7 +126,7 @@ export function CapitalCards({
           {/* Combined Invested Capital */}
           <div className="rounded-2xl bg-[var(--card)]/90 backdrop-blur-sm border border-[var(--border)] p-4 space-y-1 shadow-sm card-hover animate-scale-in stagger-1">
             <span className="text-[11px] font-semibold text-[var(--muted)] uppercase tracking-wider block">
-              {selectedBucket ? `Combined ${selectedBucketTitle} Capital Set` : 'Combined Total Capital Set'}
+              {selectedBucket ? `Combined ${selectedBucketTitle} Initial Capital` : 'Combined Initial Capital'}
             </span>
             <p className="text-2xl font-bold font-mono text-[var(--foreground)] tabular-nums">
               {formatINR(selectedTotals?.initialCapital ?? portfolioMetrics.combined.totalCapital)}
@@ -183,16 +183,16 @@ export function CapitalCards({
           const strategyMetrics = getStrategyMetrics(ownerMetrics);
           const accountMetrics = selectedBucket
             ? [
-                { label: `${selectedBucketTitle} Capital Set`, value: strategyMetrics?.initialCapital ?? 0, caption: 'Initial allocation', available: false },
+                { label: `${selectedBucketTitle} Initial Capital`, value: strategyMetrics?.initialCapital ?? 0, caption: 'Net deposits after capital withdrawals', available: false },
                 { label: 'Invested in Open Positions', value: strategyMetrics?.investedAmount ?? 0, caption: 'Entry price × open quantity', available: false },
-                { label: 'Available to Invest', value: strategyMetrics?.availableForInvestment ?? 0, caption: 'Strategy current capital − positions', available: true },
-                { label: 'Current Capital', value: strategyMetrics?.currentCapital ?? 0, caption: 'Strategy ledger balance + net P&L', available: false },
+                { label: 'Unused Capital', value: strategyMetrics?.availableForInvestment ?? 0, caption: 'Strategy current capital − positions', available: true },
+                { label: 'Current Capital', value: strategyMetrics?.currentCapital ?? 0, caption: 'Initial capital + realized P&L − profit withdrawals', available: false },
               ]
             : [
-                { label: 'Total Capital Set', value: ownerMetrics?.totalCapital ?? owner.initialCapital, caption: 'Initial allocation', available: false },
+                { label: 'Initial Capital', value: ownerMetrics?.totalCapital ?? owner.initialCapital, caption: 'Net deposits after capital withdrawals', available: false },
                 { label: 'Invested in Open Positions', value: ownerMetrics?.investedAmount ?? 0, caption: 'Entry price × open quantity', available: false },
-                { label: 'Available to Invest', value: ownerMetrics?.availableForInvestment ?? 0, caption: 'Current capital − open positions', available: true },
-                { label: 'Current Capital', value: ownerMetrics?.currentCapital ?? owner.initialCapital, caption: 'Capital set + net realized P&L', available: false },
+                { label: 'Unused Capital', value: ownerMetrics?.availableForInvestment ?? 0, caption: 'Current capital − open positions', available: true },
+                { label: 'Current Capital', value: ownerMetrics?.currentCapital ?? owner.initialCapital, caption: 'Initial capital + realized P&L − profit withdrawals', available: false },
               ];
           const strategyCards = ([
             { bucket: 'INTRADAY' as const, metrics: ownerMetrics?.strategyMetrics.intraday, title: 'Intraday (MIS)', note: 'Net P&L is shared 50/50 between both owners.' },
@@ -282,7 +282,7 @@ export function CapitalCards({
                       </div>
                       <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
                         <div>
-                          <dt className="text-[10px] uppercase text-[var(--muted)]">Capital balance</dt>
+                          <dt className="text-[10px] uppercase text-[var(--muted)]">Initial capital</dt>
                           <dd className="mt-0.5 font-mono font-bold tabular-nums text-[var(--foreground)]">{formatINR(metrics?.contributedCapital ?? 0)}</dd>
                         </div>
                         <div>
@@ -290,7 +290,7 @@ export function CapitalCards({
                           <dd className="mt-0.5 font-mono font-bold tabular-nums text-[var(--foreground)]">{formatINR(metrics?.investedAmount ?? 0)}</dd>
                         </div>
                         <div>
-                          <dt className="text-[10px] uppercase text-[var(--muted)]">Available to invest</dt>
+                          <dt className="text-[10px] uppercase text-[var(--muted)]">Unused capital</dt>
                           <dd className={`mt-0.5 font-mono font-bold tabular-nums ${(metrics?.availableForInvestment ?? 0) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}`}>
                             {formatINR(metrics?.availableForInvestment ?? 0)}
                           </dd>
@@ -310,7 +310,7 @@ export function CapitalCards({
                           <dd className="font-mono font-semibold tabular-nums text-[var(--foreground)]">{formatINR(metrics?.profitAvailableForWithdrawal ?? 0)}</dd>
                         </div>
                         <div className="col-span-2 flex justify-between border-t border-[var(--border)] pt-2 text-[10px] text-[var(--muted)]">
-                          <span>Initial set: {formatINR(metrics?.initialCapital ?? 0)}</span>
+                          <span>Opening allocation: {formatINR(metrics?.openingCapital ?? 0)}</span>
                           <span>Added: {formatINR(metrics?.additionalCapital ?? 0)}</span>
                         </div>
                       </dl>

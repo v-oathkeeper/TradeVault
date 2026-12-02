@@ -12,6 +12,7 @@ function strategy(
     portfolioOwnerId,
     strategyBucket,
     initialCapital: 0,
+    openingCapital: 0,
     additionalCapital: 0,
     contributedCapital: 0,
     cumulativeNetRealizedPnl: 0,
@@ -20,6 +21,7 @@ function strategy(
     availableProfitForWithdrawal: 0,
     currentCapital: 0,
     closedTradeCount: 0,
+    hasCapitalHistory: false,
     ...overrides,
   };
 }
@@ -30,6 +32,7 @@ const husband: CapitalOwnerBase = {
   relationshipLabel: 'Husband',
   initialCapital: 50_000,
   allTimeProfit: 1_250,
+  profitWithdrawn: 0,
   intraday: strategy('husband', 'INTRADAY', { initialCapital: 40_000, contributedCapital: 40_000, cumulativeNetRealizedPnl: 1_000, currentCapital: 41_000 }),
   swing: strategy('husband', 'SWING', { initialCapital: 10_000, contributedCapital: 10_000, cumulativeNetRealizedPnl: 250, currentCapital: 10_250 }),
 };
@@ -40,6 +43,7 @@ const wife: CapitalOwnerBase = {
   relationshipLabel: 'Wife',
   initialCapital: 30_000,
   allTimeProfit: -500,
+  profitWithdrawn: 0,
   intraday: strategy('wife', 'INTRADAY', { initialCapital: 20_000, contributedCapital: 20_000, cumulativeNetRealizedPnl: -250, currentCapital: 19_750 }),
   swing: strategy('wife', 'SWING', { initialCapital: 10_000, contributedCapital: 10_000, cumulativeNetRealizedPnl: -250, currentCapital: 9_750 }),
 };
@@ -85,6 +89,18 @@ describe('calculatePortfolioCapitalMetrics', () => {
     expect(result.owners[0].currentCapital).toBe(5_200);
     expect(result.owners[0].investedAmount).toBe(5_201);
     expect(result.owners[0].availableForInvestment).toBe(-1);
+  });
+
+  it('subtracts withdrawn profit from current and unused capital without changing initial capital', () => {
+    const result = calculatePortfolioCapitalMetrics(
+      [{ ...wife, profitWithdrawn: 1_000 }],
+      [{ portfolioOwnerId: 'wife', status: 'OPEN', strategyBucket: 'SWING', entryPrice: 400, quantity: 10 }]
+    );
+
+    expect(result.owners[0].totalCapital).toBe(30_000);
+    expect(result.owners[0].currentCapital).toBe(28_500);
+    expect(result.owners[0].investedAmount).toBe(4_000);
+    expect(result.owners[0].availableForInvestment).toBe(24_500);
   });
 
   it('uses decimal-safe arithmetic and sums owner totals for the household', () => {
