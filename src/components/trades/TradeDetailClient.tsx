@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -20,7 +20,7 @@ import {
 import { Badge } from '@/components/ui/Badge';
 import { PnlDisplay } from '@/components/ui/PnlDisplay';
 import { StopLossManager } from '@/components/positions/StopLossManager';
-import { ImportGeminiMilestonesModal } from '@/components/trades/ImportGeminiMilestonesModal';
+import { useImportModal } from '@/components/providers/ImportModalProvider';
 import { formatINR, formatDate } from '@/lib/utils';
 import type { Trade, StopLossHistoryEntry, TradeMilestoneHistoryEntry } from '@/types/app';
 
@@ -44,7 +44,7 @@ export function TradeDetailClient({
   returnPct,
 }: TradeDetailClientProps) {
   const router = useRouter();
-  const [showGeminiModal, setShowGeminiModal] = useState(false);
+  const { openImportModal } = useImportModal();
 
   const m1 = {
     target: trade.milestone1Target,
@@ -93,7 +93,12 @@ export function TradeDetailClient({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowGeminiModal(true)}
+              onClick={() =>
+                openImportModal({
+                  preselectedTrade: trade,
+                  onSuccess: () => router.refresh(),
+                })
+              }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/30 text-xs font-semibold hover:bg-purple-500/20 transition-colors shadow-sm"
             >
               <Sparkles className="w-3.5 h-3.5" />
@@ -195,7 +200,12 @@ export function TradeDetailClient({
           {isAdmin && (
             <button
               type="button"
-              onClick={() => setShowGeminiModal(true)}
+              onClick={() =>
+                openImportModal({
+                  preselectedTrade: trade,
+                  onSuccess: () => router.refresh(),
+                })
+              }
               className="px-3.5 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--card)] text-xs font-semibold text-[var(--foreground)] transition-colors shadow-sm"
             >
               Update Milestones
@@ -365,7 +375,12 @@ export function TradeDetailClient({
             {isAdmin && (
               <button
                 type="button"
-                onClick={() => setShowGeminiModal(true)}
+                onClick={() =>
+                openImportModal({
+                  preselectedTrade: trade,
+                  onSuccess: () => router.refresh(),
+                })
+              }
                 className="px-4 py-2 rounded-xl bg-gradient-to-r from-rose-500 to-purple-600 hover:from-rose-600 hover:to-purple-700 text-white font-semibold text-xs shadow-sm transition-all"
               >
                 Add Milestones
@@ -442,16 +457,7 @@ export function TradeDetailClient({
         </div>
       </div>
 
-      {/* Gemini Modal */}
-      {isAdmin && (
-        <ImportGeminiMilestonesModal
-          open={showGeminiModal}
-          onClose={() => setShowGeminiModal(false)}
-          onSuccess={() => router.refresh()}
-          preselectedTradeId={trade.id}
-          preselectedSymbol={trade.symbol}
-        />
-      )}
+      {/* Milestones updated via global ImportModalProvider */}
     </div>
   );
 }

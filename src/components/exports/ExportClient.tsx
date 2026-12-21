@@ -1,30 +1,27 @@
 'use client';
 
 import React, { useState } from 'react';
-import {
-  Download,
-  FileSpreadsheet,
-  FileText,
-  FileJson,
-  Shield,
-  CheckCircle2,
-} from 'lucide-react';
+import { Download, FileSpreadsheet, FileText, FileJson, Shield } from 'lucide-react';
 import { useUser } from '@/components/providers/UserContext';
+import { getCurrentIndianFY, type DateRangePreset } from '@/lib/filters/trade-filters';
+import type { CapitalStrategyView } from '@/types/capital';
 import { toast } from 'sonner';
 
 export function ExportClient() {
   const { isAdmin, persons, getPersonLabel } = useUser();
   const [selectedPerson, setSelectedPerson] = useState('all');
+  const [selectedRange, setSelectedRange] = useState<DateRangePreset>('fy');
+  const [selectedStrategy, setSelectedStrategy] = useState<CapitalStrategyView>('COMBINED');
   const [downloadingFormat, setDownloadingFormat] = useState<string | null>(null);
+
+  const fy = getCurrentIndianFY();
 
   if (!isAdmin) {
     return (
-      <div className="p-8 text-center rounded-2xl bg-[var(--card)] border border-[var(--border)] max-w-md mx-auto my-12 space-y-3">
-        <Shield className="w-12 h-12 mx-auto text-amber-500" />
-        <h3 className="text-lg font-bold">Admin Only Feature</h3>
-        <p className="text-xs text-[var(--muted)] leading-relaxed">
-          Data export functionality is currently reserved for the Husband (Admin) account.
-        </p>
+      <div className="p-8 text-center rounded-2xl bg-[var(--card)] border border-[var(--border)] max-w-md mx-auto my-8 space-y-2">
+        <Shield className="w-8 h-8 mx-auto text-amber-500" />
+        <h3 className="text-sm font-semibold">Admin Access Required</h3>
+        <p className="text-xs text-[var(--muted)]">Exports are restricted to the admin account.</p>
       </div>
     );
   }
@@ -32,140 +29,127 @@ export function ExportClient() {
   const handleDownload = async (format: 'csv' | 'xlsx' | 'json') => {
     setDownloadingFormat(format);
     try {
-      const url = `/api/exports?format=${format}&personId=${selectedPerson}`;
-      const res = await fetch(url);
-
-      if (!res.ok) {
-        throw new Error('Export download failed');
-      }
+      const params = new URLSearchParams({
+        format,
+        personId: selectedPerson,
+        range: selectedRange,
+        strategy: selectedStrategy,
+      });
+      const res = await fetch(`/api/exports?${params.toString()}`);
+      if (!res.ok) throw new Error('Export download failed');
 
       const blob = await res.blob();
       const downloadUrl = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = downloadUrl;
-      a.download = `tradevault-export.${format}`;
+      a.download = `tradevault-${selectedRange}.${format}`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       window.URL.revokeObjectURL(downloadUrl);
 
-      toast.success(`Exported ${format.toUpperCase()} successfully`);
-    } catch (err: any) {
-      toast.error('Failed to export data', { description: err.message });
+      toast.success(`Exported ${format.toUpperCase()}`);
+    } catch (err) {
+      toast.error('Export failed', {
+        description: err instanceof Error ? err.message : 'Unknown error',
+      });
     } finally {
       setDownloadingFormat(null);
     }
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-4xl mx-auto">
-      <div>
-        <h2 className="text-xl font-bold tracking-tight text-[var(--foreground)]">
-          Export Center
-        </h2>
-        <p className="text-xs text-[var(--muted)]">
-          Download complete trading records, tax sheets, and backup archives
-        </p>
+    <div className="space-y-4">
+      {/* Compact Scope Bar */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4">
+        <div className="space-y-1">
+          <label className="text-[11px] font-medium text-[var(--muted)]">Owner</label>
+          <select
+            value={selectedPerson}
+            onChange={(e) => setSelectedPerson(e.target.value)}
+            className="w-full px-3 py-2 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-medium"
+          >
+            <option value="all">All Portfolios</option>
+            {persons.map((p) => (
+              <option key={p.id} value={p.id}>
+                {getPersonLabel(p.id)}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-[11px] font-medium text-[var(--muted)]">Period</label>
+          <select
+            value={selectedRange}
+            onChange={(e) => setSelectedRange(e.target.value as DateRangePreset)}
+            className="w-full px-3 py-2 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-medium"
+          >
+            <option value="fy">{fy.label} (Tax Year)</option>
+            <option value="all">All Time</option>
+            <option value="1m">Last 1 Month</option>
+            <option value="3m">Last 3 Months</option>
+            <option value="6m">Last 6 Months</option>
+            <option value="1y">Last 1 Year</option>
+          </select>
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-[11px] font-medium text-[var(--muted)]">Strategy</label>
+          <select
+            value={selectedStrategy}
+            onChange={(e) => setSelectedStrategy(e.target.value as CapitalStrategyView)}
+            className="w-full px-3 py-2 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-medium"
+          >
+            <option value="COMBINED">All Strategies</option>
+            <option value="INTRADAY">Intraday (MIS)</option>
+            <option value="SWING">Swing / Delivery (CNC)</option>
+          </select>
+        </div>
       </div>
 
-      {/* Person Scope Selector */}
-      <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-2">
-        <label className="text-xs font-semibold text-[var(--foreground)]">
-          Export Scope
-        </label>
-        <select
-          value={selectedPerson}
-          onChange={(e) => setSelectedPerson(e.target.value)}
-          className="w-full sm:w-64 px-3.5 py-2 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-medium focus:border-blue-500 transition-colors"
-        >
-          <option value="all">All Portfolios (Combined)</option>
-          {persons.map((p) => (
-            <option key={p.id} value={p.id}>
-              {getPersonLabel(p.id)}'s Portfolio Only
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Export Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        {/* Excel XLSX */}
-        <div className="p-6 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-sm space-y-4 flex flex-col justify-between">
-          <div className="space-y-2">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center">
-              <FileSpreadsheet className="w-5 h-5" />
-            </div>
-            <h3 className="font-bold text-sm text-[var(--foreground)]">
-              Excel Workbook (.xlsx)
-            </h3>
-            <p className="text-xs text-[var(--muted)] leading-relaxed">
-              Formatted multi-column spreadsheet with frozen headers and formulas.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => handleDownload('xlsx')}
-            disabled={Boolean(downloadingFormat)}
-            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-50"
+      {/* Formats */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {([
+          {
+            format: 'xlsx' as const,
+            title: 'Excel (.xlsx)',
+            desc: 'Formatted sheet with frozen headers',
+            icon: FileSpreadsheet,
+          },
+          {
+            format: 'csv' as const,
+            title: 'CSV (.csv)',
+            desc: 'For Sheets, CA, and tax tools',
+            icon: FileText,
+          },
+          {
+            format: 'json' as const,
+            title: 'JSON Backup (.json)',
+            desc: 'Full archive with charge snapshots',
+            icon: FileJson,
+          },
+        ]).map(({ format, title, desc, icon: Icon }) => (
+          <div
+            key={format}
+            className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] flex flex-col justify-between gap-4"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>
-              {downloadingFormat === 'xlsx' ? 'Exporting...' : 'Download XLSX'}
-            </span>
-          </button>
-        </div>
-
-        {/* CSV */}
-        <div className="p-6 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-sm space-y-4 flex flex-col justify-between">
-          <div className="space-y-2">
-            <div className="w-10 h-10 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center">
-              <FileText className="w-5 h-5" />
+            <div className="space-y-1.5">
+              <Icon className="w-5 h-5 text-[var(--accent-text)]" />
+              <h3 className="font-semibold text-sm text-[var(--foreground)]">{title}</h3>
+              <p className="text-xs text-[var(--muted)]">{desc}</p>
             </div>
-            <h3 className="font-bold text-sm text-[var(--foreground)]">
-              Raw Data (.csv)
-            </h3>
-            <p className="text-xs text-[var(--muted)] leading-relaxed">
-              Universal comma-separated values compatible with Google Sheets and tax software.
-            </p>
+            <button
+              type="button"
+              onClick={() => handleDownload(format)}
+              disabled={Boolean(downloadingFormat)}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-[var(--primary)] hover:opacity-90 text-white text-xs font-semibold disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {downloadingFormat === format ? 'Exporting...' : `Download ${format.toUpperCase()}`}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => handleDownload('csv')}
-            disabled={Boolean(downloadingFormat)}
-            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-50"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>
-              {downloadingFormat === 'csv' ? 'Exporting...' : 'Download CSV'}
-            </span>
-          </button>
-        </div>
-
-        {/* JSON Backup */}
-        <div className="p-6 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-sm space-y-4 flex flex-col justify-between">
-          <div className="space-y-2">
-            <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-500 flex items-center justify-center">
-              <FileJson className="w-5 h-5" />
-            </div>
-            <h3 className="font-bold text-sm text-[var(--foreground)]">
-              Complete JSON Archive
-            </h3>
-            <p className="text-xs text-[var(--muted)] leading-relaxed">
-              Full machine-readable database dump including nested charge breakdown JSON snapshots.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => handleDownload('json')}
-            disabled={Boolean(downloadingFormat)}
-            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-50"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>
-              {downloadingFormat === 'json' ? 'Exporting...' : 'Download JSON'}
-            </span>
-          </button>
-        </div>
+        ))}
       </div>
     </div>
   );

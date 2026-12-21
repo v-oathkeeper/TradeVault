@@ -28,13 +28,8 @@ import { calculateGrossPnl } from '@/lib/calculations/pnl';
 import { toDecimal } from '@/lib/calculations/decimal-utils';
 import { formatINR, cn, toLocalDateTimeInputValue } from '@/lib/utils';
 import { Badge } from '@/components/ui/Badge';
-import dynamic from 'next/dynamic';
 import { toast } from 'sonner';
-
-const ImportTradeModal = dynamic(
-  () => import('@/components/trades/ImportTradeModal').then((mod) => mod.ImportTradeModal),
-  { ssr: false }
-);
+import { useImportModal } from '@/components/providers/ImportModalProvider';
 
 interface TradeFormProps {
   brokers: { id: string; code: 'KITE' | 'SHOONYA'; name: string }[];
@@ -45,12 +40,12 @@ interface TradeFormProps {
 export function TradeForm({ brokers, initialData, isEditing = false }: TradeFormProps) {
   const router = useRouter();
   const { persons, isAdmin } = useUser();
+  const { openImportModal } = useImportModal();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showExitFields, setShowExitFields] = useState(
     Boolean(initialData?.exitPrice || initialData?.exitAt)
   );
   const [showAdvancedFields, setShowAdvancedFields] = useState(false);
-  const [showImportModal, setShowImportModal] = useState(false);
 
   const defaultBrokerId = brokers[0]?.id ?? '';
   const defaultPersonId = persons[0]?.id ?? '';
@@ -352,13 +347,20 @@ export function TradeForm({ brokers, initialData, isEditing = false }: TradeForm
               {isEditing ? 'Edit Trade' : 'Record New Trade'}
             </h2>
             <p className="text-xs text-[var(--muted)]">
-              Risk-first trade logging with R-multiple tracking and automated statutory tax computation
+              Record entry, stop-loss, and automatic broker charges
             </p>
           </div>
           {!isEditing && (
             <button
               type="button"
-              onClick={() => setShowImportModal(true)}
+              onClick={() =>
+                openImportModal({
+                  onSuccess: () => {
+                    router.push('/trades');
+                    router.refresh();
+                  },
+                })
+              }
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[var(--background)] hover:bg-blue-500/10 border border-[var(--border)] hover:border-blue-500/30 text-[var(--foreground)] font-semibold text-xs transition-colors shadow-sm"
             >
               <UploadCloud className="w-4 h-4 text-blue-500" />
@@ -832,16 +834,6 @@ export function TradeForm({ brokers, initialData, isEditing = false }: TradeForm
           </div>
         </form>
       </div>
-
-      {/* Import Trade Modal */}
-      <ImportTradeModal
-        open={showImportModal}
-        onClose={() => setShowImportModal(false)}
-        onSuccess={() => {
-          router.push('/trades');
-          router.refresh();
-        }}
-      />
     </div>
   );
 }

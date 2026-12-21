@@ -8,6 +8,7 @@ import { ClosePositionSchema, type ClosePositionInput } from '@/lib/validation/s
 import { formatINR, cn, toLocalDateTimeInputValue } from '@/lib/utils';
 import { calculateGrossPnl } from '@/lib/calculations/pnl';
 import { calculateFeesForTrade } from '@/lib/calculations/fee-engine';
+import { getHardcodedFallbackRates } from '@/lib/calculations/fallback-fee-rates';
 import { toDecimal } from '@/lib/calculations/decimal-utils';
 import { X, CheckCircle, Calculator } from 'lucide-react';
 import { toast } from 'sonner';
@@ -69,8 +70,6 @@ export function ClosePositionModal({
 
     const exitPrice = Number(watchedExitPrice);
     const brokerCode = trade.broker?.code ?? 'KITE';
-    const isKite = brokerCode === 'KITE';
-    const isIntraday = trade.tradeType === 'INTRADAY';
 
     const gross = calculateGrossPnl({
       direction: trade.direction,
@@ -79,75 +78,11 @@ export function ClosePositionModal({
       quantity: trade.quantity,
     });
 
-    const feeRates = {
-      brokerId: trade.brokerId,
+    const feeRates = getHardcodedFallbackRates(
       brokerCode,
-      exchange: trade.exchange,
-      productType: trade.tradeType,
-      capturedAt: new Date().toISOString(),
-      rates: [
-        {
-          chargeType: 'BROKERAGE',
-          rate: 0.0003,
-          maxPerOrder: isIntraday ? (isKite ? 20 : 5) : null,
-          appliesToSide: 'BOTH' as const,
-          calculationBasis: 'TURNOVER_PCT' as const,
-          securityGroup: null,
-        },
-        {
-          chargeType: 'STT',
-          rate: isIntraday ? 0.00025 : 0.001,
-          maxPerOrder: null,
-          appliesToSide: (isIntraday ? 'SELL' : 'BOTH') as any,
-          calculationBasis: 'TURNOVER_PCT' as const,
-          securityGroup: null,
-        },
-        {
-          chargeType: 'EXCHANGE_TXN',
-          rate: 0.0000307,
-          maxPerOrder: null,
-          appliesToSide: 'BOTH' as const,
-          calculationBasis: 'TURNOVER_PCT' as const,
-          securityGroup: null,
-        },
-        {
-          chargeType: 'SEBI',
-          rate: 0.000001,
-          maxPerOrder: null,
-          appliesToSide: 'BOTH' as const,
-          calculationBasis: 'TURNOVER_PCT' as const,
-          securityGroup: null,
-        },
-        {
-          chargeType: 'STAMP_DUTY',
-          rate: isIntraday ? 0.00003 : 0.00015,
-          maxPerOrder: null,
-          appliesToSide: 'BUY' as const,
-          calculationBasis: 'TURNOVER_PCT' as const,
-          securityGroup: null,
-        },
-        {
-          chargeType: 'GST',
-          rate: 0.18,
-          maxPerOrder: null,
-          appliesToSide: 'BOTH' as const,
-          calculationBasis: 'ON_SERVICE_CHARGES' as const,
-          securityGroup: null,
-        },
-        ...(!isIntraday
-          ? [
-              {
-                chargeType: 'DP',
-                rate: isKite ? 15.34 : 9.0,
-                maxPerOrder: null,
-                appliesToSide: 'SELL' as const,
-                calculationBasis: 'FLAT_PER_EVENT' as const,
-                securityGroup: null,
-              },
-            ]
-          : []),
-      ],
-    };
+      trade.exchange,
+      trade.tradeType
+    );
 
     const fees = calculateFeesForTrade({
       broker: brokerCode,

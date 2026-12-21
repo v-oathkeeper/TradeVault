@@ -20,7 +20,7 @@ import {
 import { calculateGrossPnl } from '@/lib/calculations/pnl';
 import { calculateFeesForTrade } from '@/lib/calculations/fee-engine';
 import { toDecimal } from '@/lib/calculations/decimal-utils';
-import { getHardcodedFallbackRates } from '@/lib/calculations/db-fee-rates';
+import { getHardcodedFallbackRates } from '@/lib/calculations/fallback-fee-rates';
 import type { FeeRateSnapshot } from '@/lib/calculations/types';
 import { UUID_REGEX } from '@/lib/validation/schemas';
 import type { SupabaseClient } from '@supabase/supabase-js';

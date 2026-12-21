@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/server-auth';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
+import {
+  getRangeStartDate,
+  parseDateRangePreset,
+  parseStrategyView,
+} from '@/lib/filters/trade-filters';
 import ExcelJS from 'exceljs';
 
 export async function GET(request: NextRequest) {
@@ -11,6 +16,8 @@ export async function GET(request: NextRequest) {
     const format = searchParams.get('format') ?? 'csv'; // csv | xlsx | json
     const personId = searchParams.get('personId');
     const status = searchParams.get('status');
+    const range = parseDateRangePreset(searchParams.get('range'));
+    const strategy = parseStrategyView(searchParams.get('strategy'));
 
     const supabase = await createSupabaseServerClient();
 
@@ -24,11 +31,20 @@ export async function GET(request: NextRequest) {
       .eq('household_id', ctx.householdId)
       .order('entry_at', { ascending: false });
 
-    if (personId && personId !== 'all') {
+    if (personId && personId !== 'all' && personId !== 'combined') {
       query = query.eq('portfolio_owner_id', personId);
     }
     if (status && status !== 'all') {
       query = query.eq('status', status as any);
+    }
+    if (strategy === 'INTRADAY') {
+      query = query.eq('trade_type', 'INTRADAY');
+    } else if (strategy === 'SWING') {
+      query = query.eq('trade_type', 'DELIVERY');
+    }
+    const rangeStart = getRangeStartDate(range);
+    if (rangeStart) {
+      query = query.gte('entry_at', rangeStart.toISOString());
     }
 
     const { data: trades, error } = await query;

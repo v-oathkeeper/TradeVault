@@ -1,6 +1,6 @@
 import React from 'react';
-import { LucideIcon, TrendingUp, TrendingDown } from 'lucide-react';
-import { cn, formatINR, formatPercent } from '@/lib/utils';
+import { LucideIcon } from 'lucide-react';
+import { cn, formatINR } from '@/lib/utils';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
 
 export type KPIVariant = 'default' | 'positive' | 'negative' | 'neutral';
@@ -10,13 +10,8 @@ interface KPICardProps {
   value: string | number;
   subtitle?: string;
   isCurrency?: boolean;
-  trend?: {
-    value: number;
-    label?: string;
-    isPositive?: boolean;
-  };
   variant?: KPIVariant;
-  icon: LucideIcon;
+  icon?: LucideIcon;
   isLoading?: boolean;
   className?: string;
 }
@@ -26,7 +21,6 @@ export function KPICard({
   value,
   subtitle,
   isCurrency = false,
-  trend,
   variant = 'default',
   icon: Icon,
   isLoading = false,
@@ -34,13 +28,10 @@ export function KPICard({
 }: KPICardProps) {
   if (isLoading) {
     return (
-      <div className="p-5 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-sm space-y-3">
-        <div className="flex items-center justify-between">
-          <Skeleton className="h-4 w-24" />
-          <Skeleton className="h-8 w-8 rounded-xl" />
-        </div>
-        <Skeleton className="h-7 w-32" />
+      <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
         <Skeleton className="h-3 w-20" />
+        <Skeleton className="h-6 w-28" />
+        <Skeleton className="h-3 w-16" />
       </div>
     );
   }
@@ -56,13 +47,6 @@ export function KPICard({
         ? 'negative'
         : 'neutral'
       : 'default';
-
-  const iconBgStyles: Record<KPIVariant, string> = {
-    default: 'bg-blue-500/10 text-blue-500',
-    positive: 'bg-emerald-500/10 text-emerald-500',
-    negative: 'bg-rose-500/10 text-rose-500',
-    neutral: 'bg-slate-500/10 text-slate-500',
-  };
 
   const valueColorStyles: Record<KPIVariant, string> = {
     default: 'text-[var(--foreground)]',
@@ -81,55 +65,30 @@ export function KPICard({
   return (
     <div
       className={cn(
-        'p-5 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-sm hover:border-[var(--border)]/80 transition-all flex flex-col justify-between',
+        'p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] flex flex-col justify-between gap-2',
         className
       )}
     >
-      <div className="flex items-center justify-between gap-2 mb-3">
-        <span className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--muted)]">
           {title}
         </span>
-        <div
-          className={cn(
-            'w-8 h-8 rounded-xl flex items-center justify-center transition-colors',
-            iconBgStyles[effectiveVariant]
-          )}
-        >
-          <Icon className="w-4 h-4" />
-        </div>
+        {Icon && <Icon className="w-3.5 h-3.5 text-[var(--muted)] shrink-0" />}
       </div>
 
-      <div className="space-y-1">
+      <div>
         <div
           className={cn(
-            'text-2xl font-bold tracking-tight font-mono',
+            'text-xl sm:text-2xl font-semibold tracking-tight font-mono tabular-nums',
             valueColorStyles[effectiveVariant]
           )}
         >
           {displayValue}
         </div>
-
-        {(subtitle || trend) && (
-          <div className="flex items-center gap-1.5 text-xs text-[var(--muted)]">
-            {trend && (
-              <span
-                className={cn(
-                  'inline-flex items-center gap-0.5 font-medium font-mono',
-                  trend.isPositive ?? trend.value >= 0
-                    ? 'text-[var(--positive)]'
-                    : 'text-[var(--negative)]'
-                )}
-              >
-                {(trend.isPositive ?? trend.value >= 0) ? (
-                  <TrendingUp className="w-3.5 h-3.5" />
-                ) : (
-                  <TrendingDown className="w-3.5 h-3.5" />
-                )}
-                {formatPercent(Math.abs(trend.value))}
-              </span>
-            )}
-            {subtitle && <span>{subtitle}</span>}
-          </div>
+        {subtitle && (
+          <p className="mt-1 text-[11px] text-[var(--muted)] font-mono tabular-nums truncate">
+            {subtitle}
+          </p>
         )}
       </div>
     </div>

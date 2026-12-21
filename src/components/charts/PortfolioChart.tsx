@@ -178,7 +178,7 @@ export function PortfolioChart({ data, className }: PortfolioChartProps) {
                         <span>{formatINR(item.cumulativeGrossPnl)}</span>
                       </div>
                       <div className="flex justify-between gap-4 font-mono">
-                        <span className="text-[var(--muted)]">Charges:</span>
+                        <span className="text-[var(--muted)]">Cum. Charges:</span>
                         <span className="text-amber-500">
                           {formatINR(item.charges)}
                         </span>

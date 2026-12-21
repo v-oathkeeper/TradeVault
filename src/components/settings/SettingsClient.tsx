@@ -3,21 +3,9 @@
 import React from 'react';
 import Link from 'next/link';
 import { useTheme } from 'next-themes';
-import {
-  Settings,
-  Sun,
-  Moon,
-  Laptop,
-  Globe,
-  IndianRupee,
-  Shield,
-  Building2,
-  ChevronRight,
-  Database,
-  Lock,
-} from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
+import { Sun, Moon, Laptop, Building2, ChevronRight } from 'lucide-react';
 import { useUser } from '@/components/providers/UserContext';
+import { cn } from '@/lib/utils';
 
 export function SettingsClient() {
   const { theme, setTheme, resolvedTheme } = useTheme();
@@ -29,169 +17,94 @@ export function SettingsClient() {
   }, []);
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-4xl mx-auto">
-      <div>
-        <h2 className="text-xl font-bold tracking-tight text-[var(--foreground)]">
-          Application Settings
-        </h2>
-        <p className="text-xs text-[var(--muted)]">
-          Household profile, security preferences, and broker tariff configurations
-        </p>
-      </div>
-
-      <div className="space-y-4">
-        {/* Account Profile Card */}
-        <div className="p-6 rounded-3xl bg-[var(--card)] border border-[var(--border)] shadow-sm space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-blue-500/10 text-blue-500 flex items-center justify-center font-bold text-base font-mono">
-              {email.slice(0, 2).toUpperCase()}
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-bold text-base text-[var(--foreground)]">
-                  {fullName || email.split('@')[0]}
-                </h3>
-                <Badge variant={isAdmin ? 'admin' : 'viewer'}>{role}</Badge>
-              </div>
-              <p className="text-xs text-[var(--muted)] font-mono">{email}</p>
-            </div>
+    <div className="p-4 sm:p-6 lg:p-8 space-y-4 max-w-3xl mx-auto">
+      {/* Account */}
+      <section className="p-5 rounded-2xl bg-[var(--card)] border border-[var(--border)] flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center font-semibold text-sm font-mono shrink-0">
+            {(fullName || email).slice(0, 2).toUpperCase()}
           </div>
+          <div className="min-w-0">
+            <h2 className="font-semibold text-sm text-[var(--foreground)] truncate">
+              {fullName || email.split('@')[0]}
+            </h2>
+            <p className="text-xs text-[var(--muted)] font-mono truncate">{email}</p>
+          </div>
+        </div>
+        <span className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-[var(--background)] border border-[var(--border)] text-[var(--muted)] shrink-0">
+          {isAdmin ? 'Admin' : 'Viewer'} · {role}
+        </span>
+      </section>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-[var(--border)] text-xs">
-            <div className="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-1">
-              <span className="text-[10px] text-[var(--muted)] uppercase font-semibold">
-                Authorization Role
-              </span>
-              <p className="font-medium text-[var(--foreground)]">
-                {isAdmin
-                  ? 'Admin (Full Management & Trade Recording)'
-                  : 'Viewer (Read-Only Access)'}
-              </p>
-            </div>
-            <div className="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-1">
-              <span className="text-[10px] text-[var(--muted)] uppercase font-semibold">
-                Household Identity
-              </span>
-              <p className="font-mono text-[11px] text-[var(--muted)] truncate">
-                {householdId}
-              </p>
-            </div>
+      {/* Appearance & Locale */}
+      <section className="p-5 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-[var(--foreground)]">Theme</h3>
+            <p className="text-xs text-[var(--muted)]">Choose light, dark, or system appearance</p>
+          </div>
+          <div
+            className="inline-flex items-center p-0.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs"
+            suppressHydrationWarning
+          >
+            {([
+              { id: 'light', label: 'Light', icon: Sun, active: mounted && (resolvedTheme || theme) === 'light' && theme !== 'system' },
+              { id: 'dark', label: 'Dark', icon: Moon, active: mounted && (resolvedTheme || theme) === 'dark' && theme !== 'system' },
+              { id: 'system', label: 'System', icon: Laptop, active: mounted && theme === 'system' },
+            ]).map(({ id, label, icon: Icon, active }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTheme(id)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors',
+                  active
+                    ? 'bg-[var(--card)] text-[var(--foreground)] font-semibold'
+                    : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                )}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {label}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* Display & Localization Preferences */}
-        <div className="p-6 rounded-3xl bg-[var(--card)] border border-[var(--border)] shadow-sm space-y-4">
-          <h3 className="font-bold text-base text-[var(--foreground)]">
-            Appearance & Locale
-          </h3>
+        <div className="pt-3 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
+          <span>Locale &amp; Accounting</span>
+          <span className="font-mono text-[var(--foreground)]">INR (₹) · Asia/Kolkata (IST)</span>
+        </div>
+      </section>
 
-          <div className="space-y-4">
-            {/* Theme switcher */}
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-sm font-semibold text-[var(--foreground)] block">
-                  Interface Theme
-                </span>
-                <span className="text-xs text-[var(--muted)]">
-                  Customize visual mode
-                </span>
-              </div>
-
-              <div className="flex items-center p-1 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-medium" suppressHydrationWarning>
-                <button
-                  type="button"
-                  onClick={() => setTheme('light')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all ${
-                    mounted && (resolvedTheme || theme) === 'light'
-                      ? 'bg-[var(--card)] text-amber-500 font-semibold shadow-sm'
-                      : 'text-[var(--muted)]'
-                  }`}
-                >
-                  <Sun className="w-3.5 h-3.5" />
-                  Light
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTheme('dark')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all ${
-                    mounted && (resolvedTheme || theme) === 'dark'
-                      ? 'bg-[var(--card)] text-blue-500 font-semibold shadow-sm'
-                      : 'text-[var(--muted)]'
-                  }`}
-                >
-                  <Moon className="w-3.5 h-3.5" />
-                  Dark
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTheme('system')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all ${
-                    mounted && theme === 'system'
-                      ? 'bg-[var(--card)] text-[var(--foreground)] font-semibold shadow-sm'
-                      : 'text-[var(--muted)]'
-                  }`}
-                >
-                  <Laptop className="w-3.5 h-3.5" />
-                  System
-                </button>
-              </div>
-            </div>
-
-            {/* Currency */}
-            <div className="flex items-center justify-between pt-3 border-t border-[var(--border)]">
-              <div>
-                <span className="text-sm font-semibold text-[var(--foreground)] block">
-                  Base Currency
-                </span>
-                <span className="text-xs text-[var(--muted)]">
-                  All accounting values are computed in Indian Rupees
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 font-mono text-sm font-semibold px-3 py-1.5 rounded-xl bg-[var(--background)] border border-[var(--border)]">
-                <IndianRupee className="w-4 h-4 text-blue-500" />
-                <span>INR (₹)</span>
-              </div>
-            </div>
-
-            {/* Timezone */}
-            <div className="flex items-center justify-between pt-3 border-t border-[var(--border)]">
-              <div>
-                <span className="text-sm font-semibold text-[var(--foreground)] block">
-                  Timezone
-                </span>
-                <span className="text-xs text-[var(--muted)]">
-                  NSE/BSE Indian Standard Time
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-[var(--background)] border border-[var(--border)]">
-                <Globe className="w-4 h-4 text-emerald-500" />
-                <span>Asia/Kolkata (IST)</span>
-              </div>
-            </div>
+      {/* Broker Tariffs */}
+      <Link
+        href="/settings/brokers"
+        className="flex items-center justify-between p-5 rounded-2xl bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)]/40 transition-colors group"
+      >
+        <div className="flex items-center gap-3">
+          <Building2 className="w-5 h-5 text-[var(--accent-text)]" />
+          <div>
+            <h3 className="font-semibold text-sm text-[var(--foreground)]">
+              Broker Fee Schedules
+            </h3>
+            <p className="text-xs text-[var(--muted)]">
+              Zerodha Kite and Shoonya statutory tariff rules
+            </p>
           </div>
         </div>
+        <ChevronRight className="w-4 h-4 text-[var(--muted)] group-hover:translate-x-0.5 transition-transform" />
+      </Link>
 
-        {/* Broker Tariff Engine Link */}
-        <Link
-          href="/settings/brokers"
-          className="flex items-center justify-between p-6 rounded-3xl bg-[var(--card)] border border-[var(--border)] shadow-sm hover:border-blue-500/50 transition-all group"
-        >
-          <div className="flex items-center gap-3.5">
-            <div className="w-10 h-10 rounded-2xl bg-orange-500/10 text-orange-500 flex items-center justify-center">
-              <Building2 className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-bold text-sm text-[var(--foreground)] group-hover:text-blue-500 transition-colors">
-                Broker Tariff & Fee Schedules
-              </h3>
-              <p className="text-xs text-[var(--muted)]">
-                Inspect official fee rules for Zerodha Kite and Shoonya
-              </p>
-            </div>
-          </div>
-          <ChevronRight className="w-5 h-5 text-[var(--muted)] group-hover:translate-x-1 transition-transform" />
-        </Link>
-      </div>
+      {/* Advanced (progressive disclosure hides raw UUID) */}
+      <details className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)]">
+        <summary className="cursor-pointer text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)]">
+          Advanced details
+        </summary>
+        <div className="mt-2 pt-2 border-t border-[var(--border)] flex items-center justify-between text-xs gap-2">
+          <span className="text-[var(--muted)]">Household ID</span>
+          <code className="font-mono text-[11px] text-[var(--muted)] truncate">{householdId}</code>
+        </div>
+      </details>
     </div>
   );
 }

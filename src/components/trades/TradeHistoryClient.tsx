@@ -1,20 +1,14 @@
 'use client';
 
-import React, { useState, useMemo, useDeferredValue, useEffect } from 'react';
+import React, { useState, useMemo, useDeferredValue, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import dynamic from 'next/dynamic';
 import {
   Search,
   Plus,
-  Filter,
-  ArrowUpDown,
   History,
   Trash2,
   Edit2,
   Eye,
-  ArrowUpRight,
-  ArrowDownRight,
   UploadCloud,
   ChevronLeft,
   ChevronRight,
@@ -24,116 +18,75 @@ import { Badge } from '@/components/ui/Badge';
 import { PnlDisplay } from '@/components/ui/PnlDisplay';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { ScopeFilterBar } from '@/components/filters/ScopeFilterBar';
 import { useUser } from '@/components/providers/UserContext';
+import { useImportModal } from '@/components/providers/ImportModalProvider';
+import { useScopeFilters } from '@/lib/hooks/useScopeFilters';
+import { filterTradesByScope } from '@/lib/filters/trade-filters';
 import { formatDate, formatINR, cn } from '@/lib/utils';
 import { toast } from 'sonner';
-import type { Trade, TradeType, TradeStatus } from '@/types/app';
-
-const ImportTradeModal = dynamic(
-  () => import('@/components/trades/ImportTradeModal').then((mod) => mod.ImportTradeModal),
-  { ssr: false }
-);
+import type { Trade } from '@/types/app';
 
 interface TradeHistoryClientProps {
   initialTrades: Trade[];
 }
 
-export function TradeHistoryClient({ initialTrades }: TradeHistoryClientProps) {
-  const router = useRouter();
-  const { persons, getPersonLabel, isAdmin } = useUser();
+function TradeHistoryContent({ initialTrades }: TradeHistoryClientProps) {
+  const { getPersonLabel, isAdmin } = useUser();
+  const { openImportModal } = useImportModal();
+  const { ownerId, strategy, range, updateScope } = useScopeFilters();
 
-  const [trades, setTrades] = useState<Trade[]>(initialTrades);
+  // Derive visible trades from props so router.refresh() updates immediately after import.
+  const [deletedIds, setDeletedIds] = useState<Set<string>>(() => new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearch = useDeferredValue(searchQuery);
-
-  const [selectedPerson, setSelectedPerson] = useState<string>('all');
-  const [selectedBroker, setSelectedBroker] = useState<string>('all');
-  const [selectedType, setSelectedType] = useState<string>('all');
-  const [selectedStatus, setSelectedStatus] = useState<string>('all');
-  const [selectedOutcome, setSelectedOutcome] = useState<string>('all');
-
+  const [selectedBroker, setSelectedBroker] = useState('all');
+  const [selectedStatus, setSelectedStatus] = useState('all');
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [showImportModal, setShowImportModal] = useState(false);
 
-  // Pagination state
   const PAGE_SIZE = 25;
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Reset to first page when any filter changes
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [deferredSearch, selectedPerson, selectedBroker, selectedType, selectedStatus, selectedOutcome]);
-
-  // Filtered and sorted trades using deferred search for non-blocking typing
   const filteredTrades = useMemo(() => {
-    return trades.filter((trade) => {
-      // Search
-      if (
-        deferredSearch &&
-        !trade.symbol.toLowerCase().includes(deferredSearch.toLowerCase())
-      ) {
-        return false;
-      }
-      // Person
-      if (selectedPerson !== 'all' && trade.portfolioOwnerId !== selectedPerson) {
-        return false;
-      }
-      // Broker
-      if (selectedBroker !== 'all' && trade.broker?.code !== selectedBroker) {
-        return false;
-      }
-      // Type
-      if (selectedType !== 'all' && trade.tradeType !== selectedType) {
-        return false;
-      }
-      // Status
-      if (selectedStatus !== 'all' && trade.status !== selectedStatus) {
-        return false;
-      }
-      // Outcome (Profit vs Loss)
-      if (selectedOutcome === 'profit' && (trade.netPnl ?? 0) <= 0) {
-        return false;
-      }
-      if (selectedOutcome === 'loss' && (trade.netPnl ?? 0) >= 0) {
-        return false;
-      }
+    const alive = initialTrades.filter((t) => !deletedIds.has(t.id));
+    const scoped = filterTradesByScope(alive, { ownerId, strategy, range });
+    const query = deferredSearch.trim().toLowerCase();
+
+    return scoped.filter((trade) => {
+      if (query && !trade.symbol.toLowerCase().includes(query)) return false;
+      if (selectedBroker !== 'all' && trade.broker?.code !== selectedBroker) return false;
+      if (selectedStatus !== 'all' && trade.status !== selectedStatus) return false;
       return true;
     });
-  }, [
-    trades,
-    deferredSearch,
-    selectedPerson,
-    selectedBroker,
-    selectedType,
-    selectedStatus,
-    selectedOutcome,
-  ]);
+  }, [initialTrades, deletedIds, ownerId, strategy, range, deferredSearch, selectedBroker, selectedStatus]);
 
-  const totalPages = Math.ceil(filteredTrades.length / PAGE_SIZE) || 1;
+  const totalPages = Math.max(1, Math.ceil(filteredTrades.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
   const paginatedTrades = useMemo(() => {
-    const start = (currentPage - 1) * PAGE_SIZE;
+    const start = (safePage - 1) * PAGE_SIZE;
     return filteredTrades.slice(start, start + PAGE_SIZE);
-  }, [filteredTrades, currentPage]);
+  }, [filteredTrades, safePage]);
 
   const handleDeleteTrade = async () => {
     if (!deleteTargetId) return;
     setIsDeleting(true);
-
     try {
-      const res = await fetch(`/api/trades/${deleteTargetId}`, {
-        method: 'DELETE',
-      });
-
+      const res = await fetch(`/api/trades/${deleteTargetId}`, { method: 'DELETE' });
       if (!res.ok) {
         const json = await res.json();
         throw new Error(json.error || 'Failed to delete trade');
       }
-
-      setTrades((prev) => prev.filter((t) => t.id !== deleteTargetId));
-      toast.success('Trade deleted successfully');
-    } catch (err: any) {
-      toast.error('Could not delete trade', { description: err.message });
+      setDeletedIds((prev) => {
+        const next = new Set(prev);
+        next.add(deleteTargetId);
+        return next;
+      });
+      toast.success('Trade deleted');
+    } catch (err) {
+      toast.error('Could not delete trade', {
+        description: err instanceof Error ? err.message : 'Unknown error',
+      });
     } finally {
       setIsDeleting(false);
       setDeleteTargetId(null);
@@ -141,114 +94,108 @@ export function TradeHistoryClient({ initialTrades }: TradeHistoryClientProps) {
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
-      {/* Header with Title and Add Button */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold tracking-tight text-[var(--foreground)]">
-            Trade Journal
-          </h2>
-          <p className="text-xs text-[var(--muted)]">
-            Comprehensive audit log of all household trades, fills, and broker charges
-          </p>
-        </div>
+    <div className="p-4 sm:p-6 lg:p-8 space-y-4 max-w-7xl mx-auto">
+      {/* Header + Actions */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <ScopeFilterBar
+          ownerId={ownerId}
+          onOwnerChange={(owner) => {
+            updateScope({ owner });
+            setCurrentPage(1);
+          }}
+          strategy={strategy}
+          onStrategyChange={(nextStrategy) => {
+            updateScope({ strategy: nextStrategy });
+            setCurrentPage(1);
+          }}
+          range={range}
+          onRangeChange={(nextRange) => {
+            updateScope({ range: nextRange });
+            setCurrentPage(1);
+          }}
+        />
 
         {isAdmin && (
-          <div className="flex items-center gap-2.5 self-start sm:self-auto flex-wrap">
+          <div className="flex items-center gap-2">
             <button
-              onClick={() => setShowImportModal(true)}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[var(--card)] hover:bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] font-semibold text-xs transition-colors shadow-sm"
+              type="button"
+              onClick={() => openImportModal()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent-soft)] text-xs font-medium"
             >
-              <UploadCloud className="w-4 h-4 text-blue-500" />
-              <span>Import Trade</span>
+              <UploadCloud className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+              Import JSON
             </button>
             <Link
               href="/trades/new"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-medium text-xs shadow-md shadow-blue-500/20 transition-all"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--primary)] hover:opacity-90 text-white text-xs font-semibold"
             >
-              <Plus className="w-4 h-4" />
-              <span>Record Trade</span>
+              <Plus className="w-3.5 h-3.5" />
+              New Trade
             </Link>
           </div>
         )}
       </div>
 
-      {/* Filter Bar */}
-      <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-sm space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
-          {/* Search Input */}
-          <div className="relative sm:col-span-2">
-            <Search className="w-4 h-4 text-[var(--muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="Search symbol (e.g. INFY)..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-mono uppercase focus:border-blue-500 transition-colors"
-            />
-          </div>
-
-          {/* Person Filter */}
-          <select
-            value={selectedPerson}
-            onChange={(e) => setSelectedPerson(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-medium focus:border-blue-500 transition-colors"
-          >
-            <option value="all">All Portfolios</option>
-            {persons.map((p) => (
-              <option key={p.id} value={p.id}>
-                {getPersonLabel(p.id)}
-              </option>
-            ))}
-          </select>
-
-          {/* Broker Filter */}
-          <select
-            value={selectedBroker}
-            onChange={(e) => setSelectedBroker(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-medium focus:border-blue-500 transition-colors"
-          >
-            <option value="all">All Brokers</option>
-            <option value="KITE">Zerodha Kite</option>
-            <option value="SHOONYA">Shoonya</option>
-          </select>
-
-          {/* Type Filter */}
-          <select
-            value={selectedType}
-            onChange={(e) => setSelectedType(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-medium focus:border-blue-500 transition-colors"
-          >
-            <option value="all">All Products</option>
-            <option value="INTRADAY">Intraday</option>
-            <option value="DELIVERY">Delivery</option>
-          </select>
-
-          {/* Status Filter */}
-          <select
-            value={selectedStatus}
-            onChange={(e) => setSelectedStatus(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-medium focus:border-blue-500 transition-colors"
-          >
-            <option value="all">All Statuses</option>
-            <option value="CLOSED">Closed Trades</option>
-            <option value="OPEN">Open Positions</option>
-          </select>
+      {/* Compact Secondary Search/Filter Bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[180px] max-w-xs">
+          <Search className="w-3.5 h-3.5 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            placeholder="Search symbol..."
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setCurrentPage(1);
+            }}
+            className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-mono uppercase focus:outline-none focus:border-[var(--primary)]"
+          />
         </div>
+
+        <select
+          value={selectedBroker}
+          onChange={(e) => {
+            setSelectedBroker(e.target.value);
+            setCurrentPage(1);
+          }}
+          aria-label="Filter by broker"
+          className="px-2.5 py-1.5 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs"
+        >
+          <option value="all">All Brokers</option>
+          <option value="KITE">Zerodha</option>
+          <option value="SHOONYA">Shoonya</option>
+        </select>
+
+        <select
+          value={selectedStatus}
+          onChange={(e) => {
+            setSelectedStatus(e.target.value);
+            setCurrentPage(1);
+          }}
+          aria-label="Filter by status"
+          className="px-2.5 py-1.5 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs"
+        >
+          <option value="all">All Status</option>
+          <option value="CLOSED">Closed</option>
+          <option value="OPEN">Open</option>
+        </select>
+
+        <span className="ml-auto text-[11px] text-[var(--muted)] font-mono tabular-nums">
+          {filteredTrades.length} trade{filteredTrades.length !== 1 ? 's' : ''}
+        </span>
       </div>
 
-      {/* Trades List (Desktop Table + Mobile Cards) */}
       {filteredTrades.length === 0 ? (
         <EmptyState
           icon={History}
           title="No trades match filters"
-          description="Try clearing search filters or record a new trade."
+          description="Adjust your filters or add a trade."
           actionHref={isAdmin ? '/trades/new' : undefined}
-          actionLabel={isAdmin ? 'Record Trade' : undefined}
+          actionLabel={isAdmin ? 'New Trade' : undefined}
         />
       ) : (
         <>
-          {/* Mobile view (< lg) */}
+          {/* Mobile Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 lg:hidden">
             {paginatedTrades.map((trade) => (
               <TradeCard
@@ -259,115 +206,71 @@ export function TradeHistoryClient({ initialTrades }: TradeHistoryClientProps) {
             ))}
           </div>
 
-          {/* Desktop view (lg+) */}
-          <div className="hidden lg:block overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
+          {/* Desktop Table */}
+          <div className="hidden lg:block overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--card)]">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-[var(--border)] bg-[var(--background)]/60 text-[var(--muted)] uppercase font-semibold tracking-wider font-mono">
-                  <th className="py-3 px-4">Date</th>
-                  <th className="py-3 px-4">Symbol</th>
-                  <th className="py-3 px-4">Owner</th>
-                  <th className="py-3 px-4">Broker</th>
-                  <th className="py-3 px-4">Type</th>
-                  <th className="py-3 px-4">Dir</th>
-                  <th className="py-3 px-4 text-right">Qty</th>
-                  <th className="py-3 px-4 text-right">Entry (₹)</th>
-                  <th className="py-3 px-4 text-right">Exit (₹)</th>
-                  <th className="py-3 px-4 text-right">Gross P&L</th>
-                  <th className="py-3 px-4 text-right">Charges</th>
-                  <th className="py-3 px-4 text-right">Net P&L</th>
-                  <th className="py-3 px-4 text-center">Status</th>
-                  <th className="py-3 px-4 text-center">Actions</th>
+                <tr className="border-b border-[var(--border)] text-[10px] text-[var(--muted)] uppercase font-medium tracking-wider">
+                  <th className="py-2.5 px-4">Date</th>
+                  <th className="py-2.5 px-3">Symbol</th>
+                  <th className="py-2.5 px-3">Owner</th>
+                  <th className="py-2.5 px-3">Type</th>
+                  <th className="py-2.5 px-3 text-right">Qty</th>
+                  <th className="py-2.5 px-3 text-right">Entry</th>
+                  <th className="py-2.5 px-3 text-right">Exit</th>
+                  <th className="py-2.5 px-3 text-right">Charges</th>
+                  <th className="py-2.5 px-3 text-right">Net P&amp;L</th>
+                  <th className="py-2.5 px-3 text-center">Status</th>
+                  <th className="py-2.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border)]">
+              <tbody className="divide-y divide-[var(--border)] font-mono tabular-nums">
                 {paginatedTrades.map((trade) => {
-                  const personLabel = getPersonLabel(trade.portfolioOwnerId);
                   const brokerCode = trade.broker?.code ?? 'KITE';
-
                   return (
-                    <tr
-                      key={trade.id}
-                      className="hover:bg-[var(--background)]/50 transition-colors"
-                    >
-                      <td className="py-3 px-4 font-mono text-[var(--muted)] whitespace-nowrap">
+                    <tr key={trade.id} className="hover:bg-[var(--background)]/60 transition-colors">
+                      <td className="py-2.5 px-4 text-[11px] text-[var(--muted)] whitespace-nowrap">
                         {formatDate(trade.entryAt)}
                       </td>
-                      <td className="py-3 px-4 font-bold font-mono text-[var(--foreground)]">
-                        {trade.symbol}
-                      </td>
-                      <td className="py-3 px-4 font-medium text-[var(--foreground)]">
-                        {personLabel}
-                      </td>
-                      <td className="py-3 px-4">
-                        <Badge variant={brokerCode.toLowerCase() as 'kite' | 'shoonya'}>
-                          {brokerCode}
-                        </Badge>
-                      </td>
-                      <td className="py-3 px-4">
-                        <Badge
-                          variant={trade.tradeType === 'INTRADAY' ? 'intraday' : 'delivery'}
-                        >
-                          {trade.tradeType}
-                        </Badge>
-                      </td>
-                      <td className="py-3 px-4">
+                      <td className="py-2.5 px-3 font-semibold text-[var(--foreground)] whitespace-nowrap">
+                        <span>{trade.symbol}</span>
                         <span
                           className={cn(
-                            'font-bold font-mono',
-                            trade.direction === 'LONG'
-                              ? 'text-emerald-500'
-                              : 'text-rose-500'
+                            'ml-1.5 text-[10px] font-medium',
+                            trade.direction === 'LONG' ? 'text-emerald-500' : 'text-rose-500'
                           )}
                         >
-                          {trade.direction}
+                          {trade.direction === 'LONG' ? 'L' : 'S'}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-right font-mono font-semibold">
-                        {trade.quantity}
+                      <td className="py-2.5 px-3 font-sans text-[var(--foreground)] whitespace-nowrap">
+                        {getPersonLabel(trade.portfolioOwnerId)}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono">
-                        {formatINR(trade.entryPrice)}
+                      <td className="py-2.5 px-3 text-[11px] text-[var(--muted)] whitespace-nowrap">
+                        {trade.tradeType === 'INTRADAY' ? 'MIS' : 'CNC'} · {brokerCode}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono">
+                      <td className="py-2.5 px-3 text-right">{trade.quantity}</td>
+                      <td className="py-2.5 px-3 text-right">{formatINR(trade.entryPrice)}</td>
+                      <td className="py-2.5 px-3 text-right text-[var(--muted)]">
                         {trade.exitPrice ? formatINR(trade.exitPrice) : '—'}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono">
-                        {trade.grossPnl !== null ? (
-                          <span
-                            className={
-                              trade.grossPnl >= 0
-                                ? 'text-emerald-500'
-                                : 'text-rose-500'
-                            }
-                          >
-                            {formatINR(trade.grossPnl, { showSign: true })}
-                          </span>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono text-amber-500">
+                      <td className="py-2.5 px-3 text-right text-amber-500">
                         {formatINR(trade.totalCharges)}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono font-bold">
-                        {trade.netPnl !== null ? (
-                          <PnlDisplay value={trade.netPnl} size="sm" />
-                        ) : (
-                          '—'
-                        )}
+                      <td className="py-2.5 px-3 text-right font-semibold">
+                        {trade.netPnl != null ? <PnlDisplay value={trade.netPnl} size="sm" /> : '—'}
                       </td>
-                      <td className="py-3 px-4 text-center">
+                      <td className="py-2.5 px-3 text-center">
                         <Badge variant={trade.status === 'OPEN' ? 'open' : 'closed'}>
                           {trade.status}
                         </Badge>
                       </td>
-                      <td className="py-3 px-4 text-center">
-                        <div className="flex items-center justify-center gap-1">
+                      <td className="py-2.5 px-4">
+                        <div className="flex items-center justify-end gap-1">
                           <Link
                             href={`/trades/${trade.id}`}
-                            className="p-1.5 rounded-lg hover:bg-[var(--background)] text-[var(--muted)] hover:text-blue-500 transition-colors"
-                            title="View Detail"
+                            className="p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--foreground)]"
+                            title="View"
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </Link>
@@ -375,16 +278,16 @@ export function TradeHistoryClient({ initialTrades }: TradeHistoryClientProps) {
                             <>
                               <Link
                                 href={`/trades/${trade.id}/edit`}
-                                className="p-1.5 rounded-lg hover:bg-[var(--background)] text-[var(--muted)] hover:text-amber-500 transition-colors"
-                                title="Edit Trade"
+                                className="p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--foreground)]"
+                                title="Edit"
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
                               </Link>
                               <button
                                 type="button"
                                 onClick={() => setDeleteTargetId(trade.id)}
-                                className="p-1.5 rounded-lg hover:bg-[var(--background)] text-[var(--muted)] hover:text-rose-500 transition-colors"
-                                title="Delete Trade"
+                                className="p-1.5 rounded-lg text-[var(--muted)] hover:text-rose-500"
+                                title="Delete"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -399,36 +302,29 @@ export function TradeHistoryClient({ initialTrades }: TradeHistoryClientProps) {
             </table>
           </div>
 
-          {/* Client-side Pagination Controls */}
           {filteredTrades.length > PAGE_SIZE && (
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[var(--card)] border border-[var(--border)] text-xs text-[var(--muted)]">
-              <div>
-                Showing <span className="font-semibold text-[var(--foreground)]">{(currentPage - 1) * PAGE_SIZE + 1}</span> to{' '}
-                <span className="font-semibold text-[var(--foreground)]">
-                  {Math.min(currentPage * PAGE_SIZE, filteredTrades.length)}
-                </span>{' '}
-                of <span className="font-semibold text-[var(--foreground)]">{filteredTrades.length}</span> trades
-              </div>
-              <div className="flex items-center gap-2">
+            <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs text-[var(--muted)]">
+              <span className="font-mono tabular-nums">
+                {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filteredTrades.length)} of {filteredTrades.length}
+              </span>
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  disabled={currentPage === 1}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[var(--card)] transition-colors font-medium text-[var(--foreground)]"
+                  onClick={() => setCurrentPage(Math.max(1, safePage - 1))}
+                  disabled={safePage === 1}
+                  className="p-1.5 rounded-lg border border-[var(--border)] disabled:opacity-40"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
-                  <span>Prev</span>
                 </button>
-                <span className="px-2 font-mono text-[var(--foreground)]">
-                  {currentPage} / {totalPages}
+                <span className="font-mono text-[var(--foreground)] px-1">
+                  {safePage}/{totalPages}
                 </span>
                 <button
                   type="button"
-                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={currentPage === totalPages}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[var(--card)] transition-colors font-medium text-[var(--foreground)]"
+                  onClick={() => setCurrentPage(Math.min(totalPages, safePage + 1))}
+                  disabled={safePage === totalPages}
+                  className="p-1.5 rounded-lg border border-[var(--border)] disabled:opacity-40"
                 >
-                  <span>Next</span>
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -437,26 +333,24 @@ export function TradeHistoryClient({ initialTrades }: TradeHistoryClientProps) {
         </>
       )}
 
-      {/* Delete Confirmation Dialog */}
       <ConfirmDialog
         open={Boolean(deleteTargetId)}
         onOpenChange={(open) => !open && setDeleteTargetId(null)}
         title="Delete Trade"
-        description="Are you sure you want to permanently delete this trade record? This will recalculate cumulative equity curve and monthly P&L figures."
-        confirmLabel="Delete Trade"
+        description="Permanently remove this trade record from your journal?"
+        confirmLabel="Delete"
         isDestructive
         isLoading={isDeleting}
         onConfirm={handleDeleteTrade}
       />
-
-      {/* Import Trade Dialog */}
-      <ImportTradeModal
-        open={showImportModal}
-        onClose={() => setShowImportModal(false)}
-        onSuccess={() => {
-          router.refresh();
-        }}
-      />
     </div>
+  );
+}
+
+export function TradeHistoryClient(props: TradeHistoryClientProps) {
+  return (
+    <Suspense fallback={<div className="p-6 text-xs text-[var(--muted)]">Loading journal...</div>}>
+      <TradeHistoryContent {...props} />
+    </Suspense>
   );
 }
