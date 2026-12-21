@@ -3,24 +3,26 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { HouseholdCapitalSummary, OwnerCapitalSummary } from '@/types/capital';
 import { useUser } from '@/components/providers/UserContext';
+import { invalidateCapitalQueries, queryKeys } from '@/lib/query/keys';
 import { useMemo } from 'react';
 
 export function useCapitalData(initialSummary?: HouseholdCapitalSummary) {
   const queryClient = useQueryClient();
   const { householdId, selectedPersonId, persons } = useUser();
 
-  const queryKey = useMemo(() => ['capital-summary', householdId], [householdId]);
+  const queryKey = useMemo(() => queryKeys.capitalSummary(householdId), [householdId]);
 
   const { data: summary, refetch, isFetching } = useQuery<HouseholdCapitalSummary>({
     queryKey,
     queryFn: async () => {
-      const res = await fetch('/api/capital/summary');
+      const res = await fetch('/api/capital/summary', { cache: 'no-store' });
       if (!res.ok) throw new Error('Failed to fetch capital summary');
       const data = await res.json();
       return data.summary;
     },
     initialData: initialSummary,
     staleTime: 60 * 1000,
+    gcTime: 10 * 60 * 1000,
   });
 
   const husbandPerson = useMemo(
@@ -103,8 +105,7 @@ export function useCapitalData(initialSummary?: HouseholdCapitalSummary) {
   }, [summary, selectedPersonId, husbandSummary, wifeSummary]);
 
   const invalidateCapitalCache = () => {
-    queryClient.invalidateQueries({ queryKey: ['capital-summary'] });
-    queryClient.invalidateQueries({ queryKey: ['capital-transactions'] });
+    invalidateCapitalQueries(queryClient);
   };
 
   return {

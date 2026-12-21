@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
@@ -30,6 +31,7 @@ import { formatINR, cn, toLocalDateTimeInputValue } from '@/lib/utils';
 import { Badge } from '@/components/ui/Badge';
 import { toast } from 'sonner';
 import { useImportModal } from '@/components/providers/ImportModalProvider';
+import { invalidateTradeQueries } from '@/lib/query/keys';
 
 interface TradeFormProps {
   brokers: { id: string; code: 'KITE' | 'SHOONYA'; name: string }[];
@@ -39,6 +41,7 @@ interface TradeFormProps {
 
 export function TradeForm({ brokers, initialData, isEditing = false }: TradeFormProps) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { persons, isAdmin } = useUser();
   const { openImportModal } = useImportModal();
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -314,6 +317,7 @@ export function TradeForm({ brokers, initialData, isEditing = false }: TradeForm
         throw new Error(json.error || 'Failed to save trade');
       }
 
+      invalidateTradeQueries(queryClient, initialData?.id);
       toast.success(isEditing ? 'Trade updated successfully' : 'Trade recorded successfully');
       router.push('/trades');
       router.refresh();

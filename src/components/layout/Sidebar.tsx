@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   LayoutDashboard,
   Plus,
@@ -32,6 +33,7 @@ const NAV_ITEMS = [
 export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { fullName, email, isAdmin } = useUser();
   const { openImportModal } = useImportModal();
   const supabase = createSupabaseBrowserClient();
@@ -39,6 +41,7 @@ export function Sidebar() {
   const handleSignOut = async () => {
     try {
       await supabase.auth.signOut();
+      queryClient.clear();
       router.push('/login');
       router.refresh();
     } catch {

@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   FileBarChart,
   Download,
@@ -26,6 +27,8 @@ import {
   Building2,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useUser } from '@/components/providers/UserContext';
+import { queryKeys, type WeeklyReportQueryParams } from '@/lib/query/keys';
 import { getWeeklyPresetsIST } from '@/lib/calculations/weekly-calendar';
 import { formatDate, formatINR } from '@/lib/utils';
 import type { WeeklyTradingReportJSON, ReportTradeItem } from '@/types/weekly-report';
@@ -54,25 +57,59 @@ export function WeeklyReportClient({
   userRole,
   persons,
 }: WeeklyReportClientProps) {
+  const { householdId } = useUser();
   const presets = useMemo(() => getWeeklyPresetsIST(), []);
 
-  // Filter state
+  // Filter state (pending user edits vs applied cached query key)
   const [selectedPreset, setSelectedPreset] = useState<string>(presets[0]?.id || 'completed_week');
   const [startDate, setStartDate] = useState<string>(presets[0]?.startDate || '');
   const [endDate, setEndDate] = useState<string>(presets[0]?.endDate || '');
   const [portfolioOwner, setPortfolioOwner] = useState<string>('all');
   const [strategy, setStrategy] = useState<'BOTH' | 'INTRADAY' | 'SWING'>('BOTH');
   const [broker, setBroker] = useState<'ALL' | 'ZERODHA' | 'SHOONYA'>('ALL');
+  const [appliedFilters, setAppliedFilters] = useState<WeeklyReportQueryParams>(() => ({
+    startDate: presets[0]?.startDate || '',
+    endDate: presets[0]?.endDate || '',
+    portfolioOwner: 'all',
+    strategy: 'BOTH',
+    broker: 'ALL',
+  }));
 
-  // Report state
-  const [report, setReport] = useState<WeeklyTradingReportJSON | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  // UI state
   const [copied, setCopied] = useState(false);
   const [copiedAi, setCopiedAi] = useState(false);
   const [expandedTradeId, setExpandedTradeId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ReportTabId>('summary');
-  const autoGenerateStarted = useRef(false);
-  const reportRequestInFlight = useRef(false);
+
+  const reportQuery = useQuery<WeeklyTradingReportJSON>({
+    queryKey: queryKeys.weeklyReport(householdId, appliedFilters),
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        startDate: appliedFilters.startDate,
+        endDate: appliedFilters.endDate,
+        portfolioOwner: appliedFilters.portfolioOwner,
+        strategy: appliedFilters.strategy,
+        broker: appliedFilters.broker,
+      });
+
+      const res = await fetch(`/api/reports/weekly?${params.toString()}`, {
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `Server returned error (${res.status})`);
+      }
+
+      return (await res.json()) as WeeklyTradingReportJSON;
+    },
+    enabled: isAdmin && Boolean(appliedFilters.startDate && appliedFilters.endDate),
+    staleTime: 2 * 60 * 1000,
+    gcTime: 10 * 60 * 1000,
+  });
+
+  const report = reportQuery.data ?? null;
+  const isInitialLoading = reportQuery.isLoading && !report;
+  const isLoading = reportQuery.isFetching;
 
   const handlePresetChange = (presetId: string) => {
     setSelectedPreset(presetId);
@@ -84,8 +121,6 @@ export function WeeklyReportClient({
   };
 
   const handleGenerateReport = async () => {
-    if (reportRequestInFlight.current) return;
-
     if (!isAdmin) {
       toast.error('Only ADMIN users can generate weekly reports.');
       return;
@@ -96,42 +131,35 @@ export function WeeklyReportClient({
       return;
     }
 
-    reportRequestInFlight.current = true;
-    setIsLoading(true);
-    try {
-      const params = new URLSearchParams({
-        startDate,
-        endDate,
-        portfolioOwner,
-        strategy,
-        broker,
-      });
+    const nextFilters: WeeklyReportQueryParams = {
+      startDate,
+      endDate,
+      portfolioOwner,
+      strategy,
+      broker,
+    };
 
-      const res = await fetch(`/api/reports/weekly?${params.toString()}`);
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || `Server returned error (${res.status})`);
+    const sameAsApplied =
+      appliedFilters.startDate === nextFilters.startDate &&
+      appliedFilters.endDate === nextFilters.endDate &&
+      appliedFilters.portfolioOwner === nextFilters.portfolioOwner &&
+      appliedFilters.strategy === nextFilters.strategy &&
+      appliedFilters.broker === nextFilters.broker;
+
+    if (sameAsApplied) {
+      const result = await reportQuery.refetch();
+      if (result.error) {
+        toast.error(
+          result.error instanceof Error ? result.error.message : 'Failed to generate report'
+        );
+      } else {
+        toast.success('Weekly report refreshed');
       }
-
-      const reportData: WeeklyTradingReportJSON = await res.json();
-      setReport(reportData);
-      toast.success('Weekly report compiled successfully');
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to generate report';
-      toast.error(message);
-    } finally {
-      reportRequestInFlight.current = false;
-      setIsLoading(false);
+      return;
     }
+
+    setAppliedFilters(nextFilters);
   };
-
-  useEffect(() => {
-    if (isAdmin && presets[0] && !autoGenerateStarted.current) {
-      autoGenerateStarted.current = true;
-      handleGenerateReport();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const handleExportJson = () => {
     if (!report) {
@@ -255,7 +283,7 @@ ${JSON.stringify(report, null, 2)}`;
           <button
             type="button"
             onClick={handleCopyJson}
-            disabled={!report || isLoading}
+            disabled={!report}
             className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-xs font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--background)] disabled:opacity-50"
           >
             {copied ? (
@@ -269,7 +297,7 @@ ${JSON.stringify(report, null, 2)}`;
           <button
             type="button"
             onClick={handleExportJson}
-            disabled={!report || isLoading}
+            disabled={!report}
             className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[var(--primary)] px-3.5 py-2 text-xs font-semibold text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-50"
           >
             <Download className="h-3.5 w-3.5 shrink-0" />
@@ -413,7 +441,7 @@ ${JSON.stringify(report, null, 2)}`;
       </div>
 
       {/* Main Content */}
-      {isLoading ? (
+      {isInitialLoading ? (
         <div className="flex min-w-0 flex-col items-center justify-center space-y-2.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] px-4 py-12 text-center sm:py-16">
           <RefreshCw className="h-7 w-7 animate-spin text-[var(--accent-text)]" />
           <p className="text-sm font-semibold text-[var(--foreground)]">
@@ -422,6 +450,23 @@ ${JSON.stringify(report, null, 2)}`;
           <p className="max-w-xs text-xs text-[var(--muted)]">
             Aggregating executions, charges, and stop-loss updates
           </p>
+        </div>
+      ) : reportQuery.isError && !report ? (
+        <div className="flex min-w-0 flex-col items-center justify-center space-y-2.5 rounded-2xl border border-rose-500/30 bg-rose-500/5 px-4 py-10 text-center">
+          <AlertCircle className="h-8 w-8 text-[var(--negative)]" />
+          <p className="text-sm font-semibold text-[var(--foreground)]">
+            Failed to load weekly report
+          </p>
+          <p className="max-w-xs text-xs text-[var(--muted)]">
+            {reportQuery.error instanceof Error ? reportQuery.error.message : 'Please try again.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => reportQuery.refetch()}
+            className="min-h-[38px] rounded-xl bg-[var(--primary)] px-4 py-2 text-xs font-semibold text-[var(--primary-foreground)]"
+          >
+            Retry
+          </button>
         </div>
       ) : !report ? (
         <div className="flex min-w-0 flex-col items-center justify-center space-y-2.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] px-4 py-12 text-center sm:py-16">

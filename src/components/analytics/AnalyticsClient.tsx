@@ -19,6 +19,7 @@ import { ScopeFilterBar } from '@/components/filters/ScopeFilterBar';
 import { PnlDisplay } from '@/components/ui/PnlDisplay';
 import { useUser } from '@/components/providers/UserContext';
 import { useScopeFilters } from '@/lib/hooks/useScopeFilters';
+import { useTradesData } from '@/lib/hooks/useTradesData';
 import { filterTradesByScope } from '@/lib/filters/trade-filters';
 import {
   buildBrokerComparison,
@@ -81,6 +82,7 @@ function AnalyticsContent({
 }: AnalyticsClientProps) {
   const { persons, getPersonLabel, isAdmin: isAdminCtx, role } = useUser();
   const { ownerId, strategy, range, tab, updateScope } = useScopeFilters();
+  const { trades } = useTradesData(initialTrades);
 
   const isAdmin = isAdminProp ?? isAdminCtx;
   const userRole = userRoleProp ?? role;
@@ -88,8 +90,8 @@ function AnalyticsContent({
     tab === 'weekly' && isAdmin ? 'weekly' : tab === 'exports' && isAdmin ? 'exports' : 'performance';
 
   const scopedTrades = useMemo(
-    () => filterTradesByScope(initialTrades, { ownerId, strategy, range }),
-    [initialTrades, ownerId, strategy, range]
+    () => filterTradesByScope(trades, { ownerId, strategy, range }),
+    [trades, ownerId, strategy, range]
   );
 
   const closedTrades = useMemo(
@@ -103,7 +105,7 @@ function AnalyticsContent({
   const monthlyData = useMemo(() => buildMonthlyPnl(scopedTrades), [scopedTrades]);
 
   const ownerComparison = useMemo(() => {
-    const byRangeAndStrategy = filterTradesByScope(initialTrades, {
+    const byRangeAndStrategy = filterTradesByScope(trades, {
       ownerId: 'combined',
       strategy,
       range,
@@ -125,7 +127,7 @@ function AnalyticsContent({
         winRate: resolved > 0 ? (wins / resolved) * 100 : 0,
       };
     });
-  }, [initialTrades, persons, strategy, range, getPersonLabel]);
+  }, [trades, persons, strategy, range, getPersonLabel]);
 
   const tabs = [
     { id: 'performance', label: 'Performance', icon: BarChart3 },

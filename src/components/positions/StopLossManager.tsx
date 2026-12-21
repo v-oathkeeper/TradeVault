@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useState, useCallback } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { TrendingDown, TrendingUp, ArrowRight, Shield, Clock, AlertTriangle, CheckCircle, Minus } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn, formatDate, formatINR } from '@/lib/utils';
+import { invalidateTradeQueries } from '@/lib/query/keys';
 import type { Trade, StopLossHistoryEntry, StopLossUpdateType } from '@/types/app';
 
 interface StopLossManagerProps {
@@ -47,6 +49,7 @@ export function StopLossManager({
   isAdmin,
   onUpdated,
 }: StopLossManagerProps) {
+  const queryClient = useQueryClient();
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [currentStop, setCurrentStop] = useState<number | null>(
@@ -115,6 +118,7 @@ export function StopLossManager({
         description: `New stop: ₹${newStopVal.toFixed(2)} (${stopTypeVal})`,
       });
 
+      invalidateTradeQueries(queryClient, trade.id);
       onUpdated?.();
     } catch (err: any) {
       // Rollback optimistic state
@@ -124,7 +128,7 @@ export function StopLossManager({
     } finally {
       setIsSubmitting(false);
     }
-  }, [updateForm, trade.id, currentStop, onUpdated]);
+  }, [updateForm, trade.id, currentStop, onUpdated, queryClient]);
 
   // Set breakeven shortcut
   const setBreakeven = () => {

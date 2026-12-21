@@ -10,6 +10,7 @@ import { RecentTradesList } from '@/components/dashboard/RecentTradesList';
 import { ScopeFilterBar } from '@/components/filters/ScopeFilterBar';
 import { useUser } from '@/components/providers/UserContext';
 import { useCapitalData } from '@/lib/hooks/useCapitalData';
+import { useTradesData } from '@/lib/hooks/useTradesData';
 import { useScopeFilters } from '@/lib/hooks/useScopeFilters';
 import { calculatePortfolioCapitalMetrics } from '@/lib/capital/portfolio-metrics';
 import { filterTradesByScope } from '@/lib/filters/trade-filters';
@@ -56,17 +57,18 @@ function DashboardContent({
   const { getPersonLabel } = useUser();
   const { ownerId, strategy, range, updateScope } = useScopeFilters();
   const { summary } = useCapitalData(capitalSummary);
+  const { trades } = useTradesData(initialTrades);
 
   const capitalPositions = useMemo(
     () =>
-      initialTrades.map((trade) => ({
+      trades.map((trade) => ({
         portfolioOwnerId: trade.portfolioOwnerId,
         status: trade.status,
         strategyBucket: tradeTypeToStrategyBucket(trade.tradeType),
         entryPrice: trade.entryPrice,
         quantity: trade.quantity,
       })),
-    [initialTrades]
+    [trades]
   );
 
   const portfolioMetrics = useMemo(
@@ -76,8 +78,8 @@ function DashboardContent({
 
   // One consistent scope across KPIs, charts, and recent activity.
   const scopedTrades = useMemo(
-    () => filterTradesByScope(initialTrades, { ownerId, strategy, range }),
-    [initialTrades, ownerId, strategy, range]
+    () => filterTradesByScope(trades, { ownerId, strategy, range }),
+    [trades, ownerId, strategy, range]
   );
 
   const stats = useMemo(() => computeCoreTradeStats(scopedTrades), [scopedTrades]);

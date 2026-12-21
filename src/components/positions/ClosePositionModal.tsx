@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { ClosePositionSchema, type ClosePositionInput } from '@/lib/validation/schemas';
@@ -10,6 +11,7 @@ import { calculateGrossPnl } from '@/lib/calculations/pnl';
 import { calculateFeesForTrade } from '@/lib/calculations/fee-engine';
 import { getHardcodedFallbackRates } from '@/lib/calculations/fallback-fee-rates';
 import { toDecimal } from '@/lib/calculations/decimal-utils';
+import { invalidateTradeQueries } from '@/lib/query/keys';
 import { X, CheckCircle, Calculator } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Trade } from '@/types/app';
@@ -30,6 +32,7 @@ export function ClosePositionModal({
   onRollback,
 }: ClosePositionModalProps) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [nowStr, setNowStr] = useState('');
@@ -132,6 +135,8 @@ export function ClosePositionModal({
         throw new Error(json.error || 'Failed to close position');
       }
 
+      invalidateTradeQueries(queryClient, closingTrade.id);
+      router.refresh();
       toast.success(`Closed position for ${closingTrade.symbol}`);
     } catch (err: any) {
       // Revert optimistic removal on server failure

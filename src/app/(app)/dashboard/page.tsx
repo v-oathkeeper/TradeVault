@@ -4,7 +4,7 @@ import { requireHouseholdMember } from '@/lib/auth/server-auth';
 import { calculateCapitalSummary } from '@/lib/services/capital-service';
 import { TopBar } from '@/components/layout/TopBar';
 import { DashboardClient } from '@/components/dashboard/DashboardClient';
-import { mapDbTradeToDomain } from '@/lib/trades/normalize-trade';
+import { loadHouseholdTradesWithPersons } from '@/lib/trades/load-household-trades';
 import { measureAsync } from '@/lib/perf';
 import type { CapitalTransactionRow } from '@/types/database';
 
@@ -17,56 +17,29 @@ export default async function DashboardPage() {
   const household = await requireHouseholdMember();
   const supabase = await createSupabaseServerClient();
 
-  const [tradesResult, txResult, personsResult] = await measureAsync(
+  const [{ trades, persons }, txResult] = await measureAsync(
     'DashboardPage:parallelDataFetch',
     () =>
       Promise.all([
-        supabase
-          .from('trades')
-          .select(`
-            id, household_id, portfolio_owner_id, broker_id, symbol, exchange,
-            trade_type, direction, quantity, entry_price, exit_price, entry_at, exit_at,
-            gross_pnl, total_charges, net_pnl, calculation_status, status, strategy_name,
-            initial_stop_loss, current_stop_loss, initial_risk_rupees
-          `)
-          .eq('household_id', household.householdId)
-          .order('entry_at', { ascending: false }),
+        loadHouseholdTradesWithPersons(supabase, household.householdId),
         supabase
           .from('capital_transactions')
           .select('*')
           .eq('household_id', household.householdId),
-        supabase
-          .from('persons')
-          .select('id, display_name, relationship_label')
-          .eq('household_id', household.householdId)
-          .eq('is_active', true),
       ])
   );
 
-  if (tradesResult.error) {
-    throw new Error(`Failed to load dashboard trades: ${tradesResult.error.message}`);
-  }
   if (txResult.error) {
     throw new Error(`Failed to load dashboard capital ledger: ${txResult.error.message}`);
   }
-  if (personsResult.error) {
-    throw new Error(`Failed to load household members: ${personsResult.error.message}`);
-  }
 
-  const tradesData = tradesResult.data ?? [];
   const txRows = (txResult.data as CapitalTransactionRow[] | null) ?? [];
-  const persons = (personsResult.data ?? []).map((p) => ({
-    id: p.id,
-    displayName: p.display_name,
-    relationshipLabel: p.relationship_label,
-  }));
-
-  const closedTrades = tradesData
+  const closedTrades = trades
     .filter((t) => t.status === 'CLOSED')
     .map((t) => ({
-      portfolio_owner_id: t.portfolio_owner_id,
-      trade_type: t.trade_type,
-      net_pnl: t.net_pnl,
+      portfolio_owner_id: t.portfolioOwnerId,
+      trade_type: t.tradeType,
+      net_pnl: t.netPnl,
     }));
 
   const capitalSummary = calculateCapitalSummary(
@@ -75,9 +48,6 @@ export default async function DashboardPage() {
     closedTrades,
     txRows
   );
-
-  const personMap = new Map(persons.map((p) => [p.id, p]));
-  const trades = tradesData.map((t) => mapDbTradeToDomain(t, { personMap }));
 
   return (
     <div className="flex flex-col min-h-screen">

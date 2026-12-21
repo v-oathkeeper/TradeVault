@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { formatINR, cn } from '@/lib/utils';
 import { buildGeminiMilestoneDiff } from '@/lib/trades/normalize-trade';
+import { invalidateTradeQueries } from '@/lib/query/keys';
 import { toast } from 'sonner';
 import type { ImportValidationResult } from '@/lib/validation/import-schema';
 import type { MilestonePreviewResult } from '@/lib/services/gemini-milestone-service';
@@ -232,8 +233,7 @@ export function UnifiedImportModal({
         items,
       });
 
-      queryClient.invalidateQueries({ queryKey: ['trades'] });
-      queryClient.invalidateQueries({ queryKey: ['capital-summary'] });
+      invalidateTradeQueries(queryClient);
       toast.success(`Imported ${data.importedCount} trade${data.importedCount > 1 ? 's' : ''}`);
       onSuccess?.();
       router.refresh();
@@ -264,8 +264,7 @@ export function UnifiedImportModal({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to update milestones');
 
-      queryClient.invalidateQueries({ queryKey: ['trades'] });
-      queryClient.invalidateQueries({ queryKey: ['trade', targetId] });
+      invalidateTradeQueries(queryClient, targetId);
       toast.success('Milestones updated');
       onSuccess?.();
       router.refresh();

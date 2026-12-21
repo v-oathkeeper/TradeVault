@@ -14,6 +14,8 @@ import dynamic from 'next/dynamic';
 import { CapitalCards } from '@/components/capital/CapitalCards';
 import { CapitalTransactionHistory } from '@/components/capital/CapitalTransactionHistory';
 import { useCapitalData } from '@/lib/hooks/useCapitalData';
+import { useUser } from '@/components/providers/UserContext';
+import { queryKeys } from '@/lib/query/keys';
 import type {
   HouseholdCapitalSummary,
   CapitalTransaction,
@@ -60,6 +62,7 @@ export function CapitalPageClient({
   isAdmin,
 }: CapitalPageClientProps) {
   const router = useRouter();
+  const { householdId } = useUser();
   const { summary, invalidateCapitalCache, husbandSummary, wifeSummary } = useCapitalData(initialSummary);
 
   const [activeTab, setActiveTab] = useState<Tab>('overview');
@@ -104,11 +107,13 @@ export function CapitalPageClient({
     openingCapitalSuggestions.find((s) => s.portfolioOwnerId === ownerId);
 
   const transactionsQuery = useQuery<CapitalTransactionsPage>({
-    queryKey: ['capital-transactions', strategyView],
+    queryKey: queryKeys.capitalTransactions(householdId, strategyView),
     queryFn: async () => {
       const params = new URLSearchParams({ limit: '50' });
       if (strategyView !== 'COMBINED') params.set('strategyBucket', strategyView);
-      const response = await fetch(`/api/capital/transactions?${params.toString()}`);
+      const response = await fetch(`/api/capital/transactions?${params.toString()}`, {
+        cache: 'no-store',
+      });
       if (!response.ok) throw new Error('Failed to fetch capital transactions');
       return response.json() as Promise<CapitalTransactionsPage>;
     },
@@ -118,6 +123,7 @@ export function CapitalPageClient({
         ? { transactions: initialTransactions, total: initialTransactionTotal }
         : undefined,
     staleTime: 60_000,
+    gcTime: 10 * 60_000,
   });
 
   return (

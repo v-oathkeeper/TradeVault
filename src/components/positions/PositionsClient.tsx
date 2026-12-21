@@ -22,6 +22,7 @@ import { ScopeFilterBar } from '@/components/filters/ScopeFilterBar';
 import { useUser } from '@/components/providers/UserContext';
 import { useImportModal } from '@/components/providers/ImportModalProvider';
 import { useScopeFilters } from '@/lib/hooks/useScopeFilters';
+import { useTradesData } from '@/lib/hooks/useTradesData';
 import { filterTradesByScope } from '@/lib/filters/trade-filters';
 import {
   computeTargetRMultiple,
@@ -85,6 +86,7 @@ function PositionsContent({ initialTrades }: PositionsClientProps) {
   const { getPersonLabel, isAdmin } = useUser();
   const { openImportModal } = useImportModal();
   const { ownerId, strategy, updateScope } = useScopeFilters();
+  const { trades, invalidateTrades } = useTradesData(initialTrades);
 
   // Derive visible trades without mirroring props in useEffect (zero cascading renders).
   const [closedIds, setClosedIds] = useState<Set<string>>(() => new Set());
@@ -113,11 +115,11 @@ function PositionsContent({ initialTrades }: PositionsClientProps) {
   }, []);
 
   const openPositions = useMemo(() => {
-    const stillOpen = initialTrades.filter(
+    const stillOpen = trades.filter(
       (t) => t.status === 'OPEN' && !closedIds.has(t.id)
     );
     return filterTradesByScope(stillOpen, { ownerId, strategy, range: 'all' });
-  }, [initialTrades, closedIds, ownerId, strategy]);
+  }, [trades, closedIds, ownerId, strategy]);
 
   const totalInvested = useMemo(
     () => openPositions.reduce((sum, p) => sum + Number(p.entryPrice) * p.quantity, 0),
@@ -193,6 +195,7 @@ function PositionsContent({ initialTrades }: PositionsClientProps) {
       if (!res.ok) throw new Error(json.error || 'Failed to update stop-loss');
       toast.success(`${trailTarget.symbol} SL updated to ${formatINR(newStopLoss)}`);
       setTrailTarget(null);
+      invalidateTrades(tradeId);
       router.refresh();
     } catch (err) {
       setStopOverrides((prev) => {

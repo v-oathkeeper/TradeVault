@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useDeferredValue, Suspense } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   Search,
   Plus,
@@ -22,6 +23,7 @@ import { ScopeFilterBar } from '@/components/filters/ScopeFilterBar';
 import { useUser } from '@/components/providers/UserContext';
 import { useImportModal } from '@/components/providers/ImportModalProvider';
 import { useScopeFilters } from '@/lib/hooks/useScopeFilters';
+import { useTradesData } from '@/lib/hooks/useTradesData';
 import { filterTradesByScope } from '@/lib/filters/trade-filters';
 import { formatDate, formatINR, cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -32,11 +34,13 @@ interface TradeHistoryClientProps {
 }
 
 function TradeHistoryContent({ initialTrades }: TradeHistoryClientProps) {
+  const router = useRouter();
   const { getPersonLabel, isAdmin } = useUser();
   const { openImportModal } = useImportModal();
   const { ownerId, strategy, range, updateScope } = useScopeFilters();
+  const { trades, invalidateTrades } = useTradesData(initialTrades);
 
-  // Derive visible trades from props so router.refresh() updates immediately after import.
+  // Derive visible trades from shared cache so tab switches and mutations stay instant.
   const [deletedIds, setDeletedIds] = useState<Set<string>>(() => new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearch = useDeferredValue(searchQuery);
@@ -49,7 +53,7 @@ function TradeHistoryContent({ initialTrades }: TradeHistoryClientProps) {
   const [currentPage, setCurrentPage] = useState(1);
 
   const filteredTrades = useMemo(() => {
-    const alive = initialTrades.filter((t) => !deletedIds.has(t.id));
+    const alive = trades.filter((t) => !deletedIds.has(t.id));
     const scoped = filterTradesByScope(alive, { ownerId, strategy, range });
     const query = deferredSearch.trim().toLowerCase();
 
@@ -59,7 +63,7 @@ function TradeHistoryContent({ initialTrades }: TradeHistoryClientProps) {
       if (selectedStatus !== 'all' && trade.status !== selectedStatus) return false;
       return true;
     });
-  }, [initialTrades, deletedIds, ownerId, strategy, range, deferredSearch, selectedBroker, selectedStatus]);
+  }, [trades, deletedIds, ownerId, strategy, range, deferredSearch, selectedBroker, selectedStatus]);
 
   const totalPages = Math.max(1, Math.ceil(filteredTrades.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
@@ -82,6 +86,8 @@ function TradeHistoryContent({ initialTrades }: TradeHistoryClientProps) {
         next.add(deleteTargetId);
         return next;
       });
+      invalidateTrades(deleteTargetId);
+      router.refresh();
       toast.success('Trade deleted');
     } catch (err) {
       toast.error('Could not delete trade', {

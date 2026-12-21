@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   LayoutDashboard,
   History,
@@ -28,6 +29,7 @@ import { toast } from 'sonner';
 export function MobileNav() {
   const pathname = usePathname();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { isAdmin, fullName, email } = useUser();
   const { openImportModal } = useImportModal();
   const { theme, setTheme, resolvedTheme } = useTheme();
@@ -42,6 +44,7 @@ export function MobileNav() {
   const handleSignOut = async () => {
     try {
       await supabase.auth.signOut();
+      queryClient.clear();
       router.push('/login');
       router.refresh();
     } catch {
