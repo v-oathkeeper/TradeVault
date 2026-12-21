@@ -138,17 +138,17 @@ function AnalyticsContent({
   ];
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-5 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 overflow-x-clip p-4 sm:p-6 lg:p-8 space-y-4 sm:space-y-5 max-w-7xl mx-auto">
       {/* Tabs + Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="inline-flex items-center p-0.5 rounded-xl border border-[var(--border)] bg-[var(--card)] text-xs w-fit">
+      <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex w-full min-w-0 max-w-full sm:w-fit items-center overflow-x-auto overscroll-x-contain p-0.5 rounded-xl border border-[var(--border)] bg-[var(--card)] text-xs">
           {tabs.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
               onClick={() => updateScope({ tab: id })}
               className={cn(
-                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors whitespace-nowrap',
+                'inline-flex shrink-0 items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-medium transition-colors whitespace-nowrap',
                 activeTab === id
                   ? 'bg-[var(--background)] text-[var(--foreground)] font-semibold'
                   : 'text-[var(--muted)] hover:text-[var(--foreground)]'

@@ -41,7 +41,7 @@ export default async function AnalyticsPage() {
   }));
 
   return (
-    <div className="flex flex-col min-h-screen">
+    <div className="flex flex-col w-full min-w-0 min-h-screen overflow-x-clip">
       <TopBar title="Analytics" />
       <AnalyticsClient
         initialTrades={trades}
