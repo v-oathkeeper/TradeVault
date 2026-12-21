@@ -51,21 +51,29 @@ const EXAMPLE_JSON = `{
     "milestone_1": {
       "target_price": 254.10,
       "status": "PENDING",
-      "trailing_stop_loss": 241.00
+      "trailing_stop_loss": 241.00,
+      "trailing_stop_loss_trigger": 241.00,
+      "trailing_stop_loss_limit": 240.50
     },
     "milestone_2": {
       "target_price": 258.85,
       "status": "PENDING",
-      "trailing_stop_loss": 254.10
+      "trailing_stop_loss": 254.10,
+      "trailing_stop_loss_trigger": 254.10,
+      "trailing_stop_loss_limit": 253.60
     },
     "milestone_3": {
       "target_price": 266.40,
       "status": "PENDING",
-      "trailing_stop_loss": 258.85
+      "trailing_stop_loss": 258.85,
+      "trailing_stop_loss_trigger": 258.85,
+      "trailing_stop_loss_limit": 258.35
     }
   },
   "last_reached_milestone": null,
   "current_trailing_stop_loss": null,
+  "exit_price": null,
+  "exit_at": null,
   "notes": "Filled 30 shares at 239.94 (15:08:41 IST). On M1 (254.10), trail stop to SL2 Estimated Net Breakeven (241.00); on M2 (258.85), trail stop to SL3 (254.10); M3 target at 266.40."
 }`;
 
@@ -80,7 +88,14 @@ export function ImportTradeModal({ open, onClose, onSuccess }: ImportTradeModalP
   const [importSummary, setImportSummary] = useState<{
     importedCount: number;
     tradeIds: string[];
-    successful: { index: number; symbol: string; id: string }[];
+    successful: {
+      index: number;
+      symbol: string;
+      id: string;
+      status?: 'OPEN' | 'CLOSED';
+      exitPrice?: number | null;
+      netPnl?: number | null;
+    }[];
   } | null>(null);
 
   if (!open) return null;
@@ -253,19 +268,39 @@ export function ImportTradeModal({ open, onClose, onSuccess }: ImportTradeModalP
                   Import Completed Successfully
                 </h4>
                 <p className="text-sm text-[var(--muted)]">
-                  Created {importSummary.importedCount} real trade record(s) with initial stop-loss history and risk snapshots.
+                  {(() => {
+                    const closedCount = importSummary.successful.filter(
+                      (s) => s.status === 'CLOSED'
+                    ).length;
+                    return closedCount > 0
+                      ? `Processed ${importSummary.importedCount} trade record(s) (${closedCount} intraday auto-closed with P&L calculated).`
+                      : `Created ${importSummary.importedCount} real trade record(s) with initial stop-loss history and risk snapshots.`;
+                  })()}
                 </p>
               </div>
 
               {/* Imported Trades Chips */}
-              <div className="flex flex-wrap justify-center gap-2 pt-2 max-w-md mx-auto">
+              <div className="flex flex-wrap justify-center gap-2 pt-2 max-w-lg mx-auto">
                 {importSummary.successful.map((item) => (
                   <span
                     key={item.id}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-mono text-xs font-semibold"
+                    className={cn(
+                      'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-mono text-xs font-semibold',
+                      item.status === 'CLOSED'
+                        ? item.netPnl != null && item.netPnl < 0
+                          ? 'bg-rose-500/10 border-rose-500/20 text-rose-400'
+                          : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                        : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                    )}
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    {item.symbol}
+                    <span>{item.symbol}</span>
+                    {item.status === 'CLOSED' && (
+                      <span className="text-[10px] opacity-90">
+                        • CLOSED{item.exitPrice != null ? ` @ ${formatINR(item.exitPrice)}` : ''}
+                        {item.netPnl != null ? ` (${formatINR(item.netPnl, { showSign: true })})` : ''}
+                      </span>
+                    )}
                   </span>
                 ))}
               </div>
@@ -419,6 +454,11 @@ export function ImportTradeModal({ open, onClose, onSuccess }: ImportTradeModalP
                                 Duplicate Warning
                               </span>
                             )}
+                            {item.willAutoClose && item.isValid && (
+                              <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-400 border border-indigo-500/30 font-semibold">
+                                Auto-Close
+                              </span>
+                            )}
                             {item.isValid ? (
                               <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-400 font-semibold">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -464,6 +504,88 @@ export function ImportTradeModal({ open, onClose, onSuccess }: ImportTradeModalP
                           </div>
                         </div>
 
+                        {/* Intraday Auto-Close P&L Preview (shown before confirming import/close) */}
+                        {item.willAutoClose && item.exitPrice != null && item.estimatedNetPnl != null && (
+                          <div
+                            className={cn(
+                              'p-3 rounded-2xl border space-y-2 font-mono text-xs',
+                              item.estimatedNetPnl >= 0
+                                ? 'bg-emerald-500/5 border-emerald-500/25'
+                                : 'bg-rose-500/5 border-rose-500/25'
+                            )}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-sans text-[11px] font-bold text-[var(--foreground)] flex items-center gap-1.5">
+                                <CheckCircle2
+                                  className={cn(
+                                    'w-3.5 h-3.5',
+                                    item.estimatedNetPnl >= 0 ? 'text-emerald-500' : 'text-rose-400'
+                                  )}
+                                />
+                                Intraday Auto-Close P&amp;L Preview
+                              </span>
+                              <span className="text-[10px] text-[var(--muted)]">
+                                {formatINR(item.entryPrice)} → {formatINR(item.exitPrice)}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2 text-center">
+                              <div className="p-2 rounded-xl bg-[var(--background)] border border-[var(--border)]">
+                                <span className="text-[9px] font-sans uppercase text-[var(--muted)] block">
+                                  Gross P&amp;L
+                                </span>
+                                <span
+                                  className={cn(
+                                    'font-bold text-xs',
+                                    (item.estimatedGrossPnl ?? 0) >= 0
+                                      ? 'text-emerald-500'
+                                      : 'text-rose-400'
+                                  )}
+                                >
+                                  {formatINR(item.estimatedGrossPnl ?? 0, { showSign: true })}
+                                </span>
+                              </div>
+                              <div className="p-2 rounded-xl bg-[var(--background)] border border-[var(--border)]">
+                                <span className="text-[9px] font-sans uppercase text-[var(--muted)] block">
+                                  Est. Charges
+                                </span>
+                                <span className="font-bold text-xs text-amber-500">
+                                  {formatINR(item.estimatedTotalCharges ?? 0)}
+                                </span>
+                              </div>
+                              <div className="p-2 rounded-xl bg-[var(--background)] border border-[var(--border)]">
+                                <span className="text-[9px] font-sans uppercase text-[var(--muted)] block">
+                                  Est. Net P&amp;L
+                                </span>
+                                <span
+                                  className={cn(
+                                    'font-bold text-xs',
+                                    item.estimatedNetPnl >= 0
+                                      ? 'text-emerald-500'
+                                      : 'text-rose-400'
+                                  )}
+                                >
+                                  {formatINR(item.estimatedNetPnl, { showSign: true })}
+                                </span>
+                              </div>
+                            </div>
+
+                            <p className="font-sans text-[10px] text-[var(--muted)]">
+                              This intraday trade will be imported directly as <strong>CLOSED</strong> at{' '}
+                              <span className="font-mono font-semibold text-[var(--foreground)]">
+                                {formatINR(item.exitPrice)}
+                              </span>
+                              .
+                            </p>
+                          </div>
+                        )}
+
+                        {item.autoCloseSkippedReason && (
+                          <div className="text-[11px] text-blue-300 bg-blue-500/10 p-2 rounded-lg border border-blue-500/20">
+                            {item.autoCloseSkippedReason}
+                          </div>
+                        )}
+
                         {/* Risk Metrics Banner (when valid) */}
                         {item.isValid && item.riskPerShare != null && (
                           <div className="p-2.5 rounded-xl bg-blue-500/5 border border-blue-500/15 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
@@ -494,12 +616,24 @@ export function ImportTradeModal({ open, onClose, onSuccess }: ImportTradeModalP
                         )}
 
                         {/* Gemini Milestones & Trailing Stops (when present) */}
-                        {item.milestone1_target != null && (
+                        {(item.milestone1_target != null ||
+                          item.milestone1_trailing_sl != null ||
+                          item.milestone1_trailing_sl_trigger != null ||
+                          item.milestone1_trailing_sl_limit != null ||
+                          item.milestone2_target != null ||
+                          item.milestone2_trailing_sl != null ||
+                          item.milestone2_trailing_sl_trigger != null ||
+                          item.milestone2_trailing_sl_limit != null ||
+                          item.milestone3_target != null ||
+                          item.milestone3_trailing_sl != null ||
+                          item.milestone3_trailing_sl_trigger != null ||
+                          item.milestone3_trailing_sl_limit != null ||
+                          item.current_trailing_sl != null) && (
                           <div className="p-3 rounded-2xl bg-gradient-to-br from-purple-500/5 via-rose-500/5 to-transparent border border-purple-500/20 space-y-2">
                             <div className="flex items-center justify-between">
                               <span className="text-[11px] font-bold text-purple-400 flex items-center gap-1.5">
                                 <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-                                <span>Milestones & Planned Trailing Stop-Loss</span>
+                                <span>Milestones &amp; Planned SL-L (Trigger / Limit)</span>
                               </span>
                               {item.current_trailing_sl != null && (
                                 <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20">
@@ -511,30 +645,36 @@ export function ImportTradeModal({ open, onClose, onSuccess }: ImportTradeModalP
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                               {[
                                 {
-                                  title: 'Milestone 1',
+                                  title: 'M1',
+                                  slTitle: 'SL1',
                                   target: item.milestone1_target,
                                   status: item.milestone1_status || 'PENDING',
-                                  trail: item.milestone1_trailing_sl,
+                                  trigger: item.milestone1_trailing_sl_trigger ?? item.milestone1_trailing_sl,
+                                  limit: item.milestone1_trailing_sl_limit,
                                 },
                                 {
-                                  title: 'Milestone 2',
+                                  title: 'M2',
+                                  slTitle: 'SL2',
                                   target: item.milestone2_target,
                                   status: item.milestone2_status || 'PENDING',
-                                  trail: item.milestone2_trailing_sl,
+                                  trigger: item.milestone2_trailing_sl_trigger ?? item.milestone2_trailing_sl,
+                                  limit: item.milestone2_trailing_sl_limit,
                                 },
                                 {
-                                  title: 'Milestone 3',
+                                  title: 'M3',
+                                  slTitle: 'SL3',
                                   target: item.milestone3_target,
                                   status: item.milestone3_status || 'PENDING',
-                                  trail: item.milestone3_trailing_sl,
+                                  trigger: item.milestone3_trailing_sl_trigger ?? item.milestone3_trailing_sl,
+                                  limit: item.milestone3_trailing_sl_limit,
                                 },
                               ].map((ms, idx) => (
                                 <div
                                   key={idx}
-                                  className="p-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-1"
+                                  className="p-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-1.5"
                                 >
                                   <div className="flex items-center justify-between">
-                                    <span className="text-[9px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-purple-400">
                                       {ms.title}
                                     </span>
                                     <span
@@ -556,11 +696,22 @@ export function ImportTradeModal({ open, onClose, onSuccess }: ImportTradeModalP
                                       {ms.target != null ? formatINR(ms.target) : '—'}
                                     </span>
                                   </div>
-                                  <div>
-                                    <span className="text-[9px] text-[var(--muted)] block">Trailing Stop-Loss</span>
-                                    <span className="font-mono font-semibold text-[11px] text-rose-400">
-                                      {ms.trail != null ? formatINR(ms.trail) : '—'}
+                                  <div className="rounded-lg bg-rose-500/5 border border-rose-500/20 px-2 py-1 space-y-0.5 font-mono text-[10px]">
+                                    <span className="text-[9px] font-sans font-semibold text-rose-400 uppercase block">
+                                      {ms.slTitle} Stop-Loss
                                     </span>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-sans text-[var(--muted)]">Trigger</span>
+                                      <span className="font-semibold text-rose-400">
+                                        {ms.trigger != null ? formatINR(ms.trigger) : '—'}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-sans text-[var(--muted)]">Limit</span>
+                                      <span className="font-semibold text-rose-300">
+                                        {ms.limit != null ? formatINR(ms.limit) : '—'}
+                                      </span>
+                                    </div>
                                   </div>
                                 </div>
                               ))}
@@ -665,9 +816,21 @@ export function ImportTradeModal({ open, onClose, onSuccess }: ImportTradeModalP
                   <>
                     <UploadCloud className="w-4 h-4" />
                     <span>
-                      {validationResult?.validTradesCount
-                        ? `Import ${validationResult.validTradesCount} Trade${validationResult.validTradesCount > 1 ? 's' : ''}`
-                        : 'Import Trades'}
+                      {(() => {
+                        const validCount = validationResult?.validTradesCount ?? 0;
+                        if (!validCount) return 'Import Trades';
+                        const autoCloseCount =
+                          validationResult?.trades.filter(
+                            (t) => t.isValid && t.willAutoClose
+                          ).length ?? 0;
+                        if (autoCloseCount === validCount) {
+                          return `Import & Close ${validCount} Trade${validCount > 1 ? 's' : ''}`;
+                        }
+                        if (autoCloseCount > 0) {
+                          return `Import ${validCount} Trades (${autoCloseCount} Auto-Close)`;
+                        }
+                        return `Import ${validCount} Trade${validCount > 1 ? 's' : ''}`;
+                      })()}
                     </span>
                   </>
                 )}

@@ -23,6 +23,7 @@ import {
   type BrokerContext,
   type ExistingTradeContext,
 } from '@/lib/services/trade-import-service';
+import { fetchIntradayFeeRatesByKey } from '@/lib/calculations/db-fee-rates';
 
 export async function POST(request: NextRequest) {
   try {
@@ -112,7 +113,10 @@ export async function POST(request: NextRequest) {
       })
     );
 
-    // 5. Server-side validation before any database write
+    // 5. Fetch exact DB intraday fee rates for any auto-closing intraday trades
+    const feeRatesByKey = await fetchIntradayFeeRatesByKey(brokers, rawTrades);
+
+    // 6. Server-side validation before any database write
     const validation = validateTradesPayload({
       rawTrades,
       schemaVersion,
@@ -121,6 +125,7 @@ export async function POST(request: NextRequest) {
       persons,
       brokers,
       existingOpenTrades,
+      feeRatesByKey,
     });
 
     if (!validation.isValid) {

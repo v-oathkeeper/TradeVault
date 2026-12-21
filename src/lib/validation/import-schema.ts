@@ -51,6 +51,19 @@ export const RawTradeItemSchema = z.object({
     .positive({ message: 'target_price must be positive (> 0)' })
     .optional()
     .nullable(),
+  exit_price: z
+    .number({ message: 'exit_price must be a number' })
+    .positive({ message: 'exit_price must be positive (> 0)' })
+    .optional()
+    .nullable(),
+  exit_at: z
+    .string({ message: 'exit_at must be a string' })
+    .optional()
+    .nullable(),
+  entry_at: z
+    .string({ message: 'entry_at must be a string' })
+    .optional()
+    .nullable(),
   strategy: z
     .string({ message: 'strategy must be a string' })
     .max(100, { message: 'strategy cannot exceed 100 characters' })
@@ -101,6 +114,17 @@ export interface ValidatedTradeItem {
   strategy: string | null;
   notes: string | null;
 
+  // Optional exit / intraday auto-close fields
+  entryAt?: string | null;
+  exitPrice?: number | null;
+  exitAt?: string | null;
+  willAutoClose?: boolean;
+  autoCloseSkippedReason?: string | null;
+  estimatedGrossPnl?: number | null;
+  estimatedTotalCharges?: number | null;
+  estimatedNetPnl?: number | null;
+  chargesBreakdown?: Record<string, unknown> | null;
+
   // Resolved foreign keys & metadata
   portfolioOwnerId?: string;
   portfolioOwnerLabel?: string;
@@ -125,12 +149,18 @@ export interface ValidatedTradeItem {
   milestone1_target?: number | null;
   milestone1_status?: string | null;
   milestone1_trailing_sl?: number | null;
+  milestone1_trailing_sl_trigger?: number | null;
+  milestone1_trailing_sl_limit?: number | null;
   milestone2_target?: number | null;
   milestone2_status?: string | null;
   milestone2_trailing_sl?: number | null;
+  milestone2_trailing_sl_trigger?: number | null;
+  milestone2_trailing_sl_limit?: number | null;
   milestone3_target?: number | null;
   milestone3_status?: string | null;
   milestone3_trailing_sl?: number | null;
+  milestone3_trailing_sl_trigger?: number | null;
+  milestone3_trailing_sl_limit?: number | null;
   current_trailing_sl?: number | null;
   last_reached_milestone?: string | null;
   milestones_updated_at?: string | null;

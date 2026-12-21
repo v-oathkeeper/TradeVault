@@ -21,28 +21,118 @@ interface PositionsClientProps {
   initialTrades: Trade[];
 }
 
-function MilestoneBadge({
-  label,
-  price,
-  status,
-  isStop = false,
-}: { label: string; price: number; status?: string | null; isStop?: boolean }) {
-  const isReached = !isStop && status === 'REACHED';
+export interface PositionMilestoneView {
+  label: 'M1' | 'M2' | 'M3';
+  slLabel: 'SL1' | 'SL2' | 'SL3';
+  target: number | null;
+  trigger: number | null;
+  limit: number | null;
+  status: string;
+}
+
+/** Builds normalized M1/M2/M3 display rows with SL trigger and limit values. */
+export function buildOpenPositionMilestones(pos: Trade): PositionMilestoneView[] {
+  const pick = (a: number | null | undefined, b: number | null | undefined): number | null =>
+    a != null ? a : b != null ? b : null;
+
+  const m1Sl = pick(pos.milestone1TrailingSl, pos.milestone1_trailing_sl);
+  const m2Sl = pick(pos.milestone2TrailingSl, pos.milestone2_trailing_sl);
+  const m3Sl = pick(pos.milestone3TrailingSl, pos.milestone3_trailing_sl);
+
+  return [
+    {
+      label: 'M1',
+      slLabel: 'SL1',
+      target: pick(pos.milestone1Target, pos.milestone1_target),
+      trigger: pick(pos.milestone1TrailingSlTrigger, pos.milestone1_trailing_sl_trigger) ?? m1Sl,
+      limit: pick(pos.milestone1TrailingSlLimit, pos.milestone1_trailing_sl_limit),
+      status: pos.milestone1Status ?? pos.milestone1_status ?? 'PENDING',
+    },
+    {
+      label: 'M2',
+      slLabel: 'SL2',
+      target: pick(pos.milestone2Target, pos.milestone2_target),
+      trigger: pick(pos.milestone2TrailingSlTrigger, pos.milestone2_trailing_sl_trigger) ?? m2Sl,
+      limit: pick(pos.milestone2TrailingSlLimit, pos.milestone2_trailing_sl_limit),
+      status: pos.milestone2Status ?? pos.milestone2_status ?? 'PENDING',
+    },
+    {
+      label: 'M3',
+      slLabel: 'SL3',
+      target: pick(pos.milestone3Target, pos.milestone3_target),
+      trigger: pick(pos.milestone3TrailingSlTrigger, pos.milestone3_trailing_sl_trigger) ?? m3Sl,
+      limit: pick(pos.milestone3TrailingSlLimit, pos.milestone3_trailing_sl_limit),
+      status: pos.milestone3Status ?? pos.milestone3_status ?? 'PENDING',
+    },
+  ];
+}
+
+function MilestoneCard({ milestone }: { milestone: PositionMilestoneView }) {
+  const isReached = milestone.status === 'REACHED';
+  const isMissed = milestone.status === 'MISSED';
+  const isCancelled = milestone.status === 'CANCELLED';
+
   return (
-    <span
+    <div
       className={cn(
-        'inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[10px] font-bold font-mono transition-all',
-        isStop
-          ? 'text-rose-400 border-rose-500/30 bg-rose-500/10'
-          : isReached
-          ? 'text-emerald-500 border-emerald-500/30 bg-emerald-500/10 shadow-sm shadow-emerald-500/10 animate-scale-in'
-          : 'text-purple-400 border-purple-500/30 bg-purple-500/10 hover:border-purple-400/50'
+        'rounded-xl border p-2.5 space-y-2 transition-all font-mono',
+        isReached
+          ? 'bg-emerald-500/5 border-emerald-500/30 shadow-sm shadow-emerald-500/10'
+          : 'bg-[var(--background)] border-[var(--border)] hover:border-purple-400/40'
       )}
     >
-      <span className="font-normal opacity-70">{label}</span>
-      {formatINR(price)}
-      {isReached && <span className="text-[10px] text-emerald-500">✓</span>}
-    </span>
+      <div className="flex items-center justify-between gap-1">
+        <span
+          className={cn(
+            'text-[10px] font-bold tracking-wider',
+            isReached ? 'text-emerald-500' : 'text-purple-400'
+          )}
+        >
+          {milestone.label}
+        </span>
+        <span
+          className={cn(
+            'text-[9px] font-sans font-bold px-1.5 py-0.5 rounded-full',
+            isReached
+              ? 'bg-emerald-500/15 text-emerald-500'
+              : isMissed
+              ? 'bg-rose-500/15 text-rose-400'
+              : isCancelled
+              ? 'bg-[var(--card)] text-[var(--muted)]'
+              : 'bg-blue-500/10 text-blue-400'
+          )}
+        >
+          {isReached ? 'REACHED ✓' : milestone.status}
+        </span>
+      </div>
+
+      <div>
+        <span className="text-[9px] font-sans uppercase tracking-wider text-[var(--muted)] block">
+          Target
+        </span>
+        <span className="text-xs font-bold text-[var(--foreground)]">
+          {milestone.target != null ? formatINR(milestone.target) : '—'}
+        </span>
+      </div>
+
+      <div className="rounded-lg bg-rose-500/5 border border-rose-500/20 px-2 py-1.5 space-y-1">
+        <span className="text-[9px] font-sans font-semibold uppercase tracking-wider text-rose-400 block">
+          {milestone.slLabel} Stop-Loss
+        </span>
+        <div className="flex items-center justify-between gap-2 text-[10px]">
+          <span className="font-sans text-[var(--muted)]">Trigger</span>
+          <span className="font-bold text-rose-400 whitespace-nowrap">
+            {milestone.trigger != null ? formatINR(milestone.trigger) : '—'}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2 text-[10px]">
+          <span className="font-sans text-[var(--muted)]">Limit</span>
+          <span className="font-semibold text-rose-300 whitespace-nowrap">
+            {milestone.limit != null ? formatINR(milestone.limit) : '—'}
+          </span>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -142,13 +232,12 @@ export function PositionsClient({ initialTrades }: PositionsClientProps) {
               const brokerCode = pos.broker?.code ?? 'KITE';
               const invested = pos.entryPrice * pos.quantity;
               const currentStop = pos.currentTrailingSl ?? pos.current_trailing_sl ?? pos.currentStopLoss ?? pos.initialStopLoss;
-              const milestones = [
-                { label: 'M1', target: pos.milestone1_target, trailingSl: pos.milestone1_trailing_sl, status: pos.milestone1_status },
-                { label: 'M2', target: pos.milestone2_target, trailingSl: pos.milestone2_trailing_sl, status: pos.milestone2_status },
-                { label: 'M3', target: pos.milestone3_target, trailingSl: pos.milestone3_trailing_sl, status: pos.milestone3_status },
-              ];
+              const milestones = buildOpenPositionMilestones(pos);
               const hasMilestoneValues = milestones.some(
-                (milestone) => milestone.target != null || milestone.trailingSl != null
+                (milestone) =>
+                  milestone.target != null ||
+                  milestone.trigger != null ||
+                  milestone.limit != null
               );
               const stopMoved =
                 pos.initialStopLoss !== null &&
@@ -254,31 +343,28 @@ export function PositionsClient({ initialTrades }: PositionsClientProps) {
                     </div>
                   )}
 
-                  {/* Milestones and per-milestone trailing stops remain visible without an active stop. */}
-                  {(hasMilestoneValues || pos.plannedTarget != null) && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {milestones.map((milestone) => (
-                        <React.Fragment key={milestone.label}>
-                          {milestone.target != null && (
-                            <MilestoneBadge
-                              label={milestone.label}
-                              price={milestone.target}
-                              status={milestone.status}
-                            />
-                          )}
-                          {milestone.trailingSl != null && (
-                            <MilestoneBadge
-                              label={`SL${milestone.label.slice(1)}`}
-                              price={milestone.trailingSl}
-                              isStop
-                            />
-                          )}
-                        </React.Fragment>
-                      ))}
-                      {pos.plannedTarget != null && !milestones.some((milestone) => milestone.target != null) && (
-                        <MilestoneBadge label="Target" price={pos.plannedTarget} />
-                      )}
+                  {/* Milestones and per-milestone stop-loss trigger & limit prices remain visible without an active stop. */}
+                  {hasMilestoneValues ? (
+                    <div className="space-y-2">
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                        <Target className="w-3 h-3 text-purple-400" />
+                        Milestones &amp; SL-L (Trigger / Limit)
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {milestones.map((milestone) => (
+                          <MilestoneCard key={milestone.label} milestone={milestone} />
+                        ))}
+                      </div>
                     </div>
+                  ) : (
+                    pos.plannedTarget != null && (
+                      <div className="flex flex-wrap gap-1.5">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[10px] font-bold font-mono text-purple-400 border-purple-500/30 bg-purple-500/10">
+                          <span className="font-normal opacity-70">Target</span>
+                          {formatINR(pos.plannedTarget)}
+                        </span>
+                      </div>
+                    )
                   )}
 
                   {/* Actions Row */}

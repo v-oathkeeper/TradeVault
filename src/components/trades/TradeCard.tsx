@@ -22,17 +22,32 @@ export function TradeCard({ trade, onDelete }: TradeCardProps) {
     {
       label: 'M1',
       target: trade.milestone1Target ?? trade.milestone1_target,
-      trailingSl: trade.milestone1TrailingSl ?? trade.milestone1_trailing_sl,
+      trigger:
+        trade.milestone1TrailingSlTrigger ??
+        trade.milestone1_trailing_sl_trigger ??
+        trade.milestone1TrailingSl ??
+        trade.milestone1_trailing_sl,
+      limit: trade.milestone1TrailingSlLimit ?? trade.milestone1_trailing_sl_limit,
     },
     {
       label: 'M2',
       target: trade.milestone2Target ?? trade.milestone2_target,
-      trailingSl: trade.milestone2TrailingSl ?? trade.milestone2_trailing_sl,
+      trigger:
+        trade.milestone2TrailingSlTrigger ??
+        trade.milestone2_trailing_sl_trigger ??
+        trade.milestone2TrailingSl ??
+        trade.milestone2_trailing_sl,
+      limit: trade.milestone2TrailingSlLimit ?? trade.milestone2_trailing_sl_limit,
     },
     {
       label: 'M3',
       target: trade.milestone3Target ?? trade.milestone3_target,
-      trailingSl: trade.milestone3TrailingSl ?? trade.milestone3_trailing_sl,
+      trigger:
+        trade.milestone3TrailingSlTrigger ??
+        trade.milestone3_trailing_sl_trigger ??
+        trade.milestone3TrailingSl ??
+        trade.milestone3_trailing_sl,
+      limit: trade.milestone3TrailingSlLimit ?? trade.milestone3_trailing_sl_limit,
     },
   ];
   const activeStop =
@@ -41,7 +56,8 @@ export function TradeCard({ trade, onDelete }: TradeCardProps) {
     trade.currentStopLoss ??
     trade.initialStopLoss;
   const hasMilestonePlan = milestones.some(
-    (milestone) => milestone.target != null || milestone.trailingSl != null
+    (milestone) =>
+      milestone.target != null || milestone.trigger != null || milestone.limit != null
   );
 
   return (
@@ -134,11 +150,12 @@ export function TradeCard({ trade, onDelete }: TradeCardProps) {
                   <span className="block whitespace-nowrap font-mono text-[10px] font-bold text-[var(--foreground)] sm:text-[9px]">
                     {milestone.target != null ? formatINR(milestone.target) : '—'}
                   </span>
-                  {milestone.trailingSl != null && (
-                    <span className="block whitespace-nowrap font-mono text-[10px] text-rose-500 sm:text-[9px]">
-                      SL{milestone.label.slice(1)} {formatINR(milestone.trailingSl)}
-                    </span>
-                  )}
+                  <span className="block whitespace-nowrap font-mono text-[10px] text-rose-500 sm:text-[9px]">
+                    Trig {milestone.trigger != null ? formatINR(milestone.trigger) : '—'}
+                  </span>
+                  <span className="block whitespace-nowrap font-mono text-[10px] text-rose-400 sm:text-[9px]">
+                    Lmt {milestone.limit != null ? formatINR(milestone.limit) : '—'}
+                  </span>
                 </div>
               ))}
             </div>

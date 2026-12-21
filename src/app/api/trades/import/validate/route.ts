@@ -18,6 +18,7 @@ import {
   type BrokerContext,
   type ExistingTradeContext,
 } from '@/lib/services/trade-import-service';
+import { fetchIntradayFeeRatesByKey } from '@/lib/calculations/db-fee-rates';
 
 export async function POST(request: NextRequest) {
   try {
@@ -108,7 +109,10 @@ export async function POST(request: NextRequest) {
       })
     );
 
-    // 6. Execute full domain validation and preview generation
+    // 6. Fetch exact DB intraday fee rates for any auto-closing intraday trade previews
+    const feeRatesByKey = await fetchIntradayFeeRatesByKey(brokers, parseResult.rawTrades!);
+
+    // 7. Execute full domain validation and preview generation
     const validationResult = validateTradesPayload({
       rawTrades: parseResult.rawTrades!,
       schemaVersion: parseResult.schemaVersion,
@@ -117,6 +121,7 @@ export async function POST(request: NextRequest) {
       persons,
       brokers,
       existingOpenTrades,
+      feeRatesByKey,
     });
 
     return NextResponse.json(validationResult);

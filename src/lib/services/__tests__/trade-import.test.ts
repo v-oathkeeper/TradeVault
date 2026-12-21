@@ -48,12 +48,21 @@ describe('JSON Trade Import — Comprehensive 12-Scenario Suite', () => {
   ];
 
   // Helper to create a mock Supabase client
-  function createMockSupabase(options?: { failOnInsertSymbol?: string; rpcAvailable?: boolean }) {
+  function createMockSupabase(options?: {
+    failOnInsertSymbol?: string;
+    rpcAvailable?: boolean;
+    simulateMissingMilestoneColumns?: boolean;
+    existingTrades?: any[];
+  }) {
     const database = {
-      trades: [] as any[],
+      trades: [...(options?.existingTrades ?? [])] as any[],
       stop_loss_history: [] as any[],
       trade_milestone_history: [] as any[],
     };
+
+    const hasMissingCol = (data: Record<string, unknown>) =>
+      options?.simulateMissingMilestoneColumns &&
+      Object.keys(data).some((k) => k.endsWith('_trailing_sl_trigger') || k.endsWith('_trailing_sl_limit'));
 
     return {
       database,
@@ -75,8 +84,65 @@ describe('JSON Trade Import — Comprehensive 12-Scenario Suite', () => {
       }),
       from: vi.fn().mockImplementation((table: string) => {
         return {
+          select: vi.fn().mockImplementation(() => {
+            let matchId: string | undefined;
+            let matchHousehold: string | undefined;
+            const chain = {
+              eq: (col: string, val: string) => {
+                if (col === 'id') matchId = val;
+                if (col === 'household_id') matchHousehold = val;
+                return chain;
+              },
+              single: () => {
+                const found = database.trades.find(
+                  (t) =>
+                    (!matchId || t.id === matchId) &&
+                    (!matchHousehold || t.household_id === matchHousehold)
+                );
+                return Promise.resolve({
+                  data: found ?? null,
+                  error: found ? null : { message: 'Not found' },
+                });
+              },
+            };
+            return chain;
+          }),
+          update: vi.fn().mockImplementation((data: any) => ({
+            eq: (_col: string, id: string) => {
+              if (table === 'trades' && hasMissingCol(data)) {
+                return Promise.resolve({
+                  data: null,
+                  error: {
+                    code: 'PGRST204',
+                    message: "Could not find the 'milestone1_trailing_sl_trigger' column of 'trades' in the schema cache",
+                  },
+                });
+              }
+              if (table === 'trades') {
+                const idx = database.trades.findIndex((t) => t.id === id);
+                if (idx >= 0) {
+                  database.trades[idx] = { ...database.trades[idx], ...data };
+                }
+              }
+              return Promise.resolve({ data: null, error: null });
+            },
+          })),
           insert: vi.fn().mockImplementation((data: any) => {
             if (table === 'trades') {
+              if (hasMissingCol(data)) {
+                return {
+                  select: () => ({
+                    single: () =>
+                      Promise.resolve({
+                        data: null,
+                        error: {
+                          code: 'PGRST204',
+                          message: "Could not find the 'milestone1_trailing_sl_trigger' column of 'trades' in the schema cache",
+                        },
+                      }),
+                  }),
+                };
+              }
               if (options?.failOnInsertSymbol && data.symbol === options.failOnInsertSymbol) {
                 return {
                   select: () => ({
@@ -97,6 +163,15 @@ describe('JSON Trade Import — Comprehensive 12-Scenario Suite', () => {
               return Promise.resolve({ data, error: null });
             }
             if (table === 'trade_milestone_history') {
+              if (hasMissingCol(data)) {
+                return Promise.resolve({
+                  data: null,
+                  error: {
+                    code: 'PGRST204',
+                    message: "Could not find the 'milestone1_trailing_sl_trigger' column of 'trade_milestone_history' in the schema cache",
+                  },
+                });
+              }
               database.trade_milestone_history.push(data);
               return Promise.resolve({ data, error: null });
             }
@@ -747,5 +822,436 @@ describe('JSON Trade Import — Comprehensive 12-Scenario Suite', () => {
       milestone2_target: 120,
       current_trailing_sl: 101,
     });
+  });
+
+  // 14. Intraday SHORT auto-close with exit_price + milestone trigger/limit prices (PFC example)
+  it('Scenario 14: Auto-closes intraday SHORT trade with exit_price, computes exact P&L, bypasses RPC, and persists trigger/limit', async () => {
+    const pfcJson = JSON.stringify({
+      schema_version: '1.0',
+      source: 'gemini_trading_skill',
+      updated_at: '2026-12-21T15:04:32+05:30',
+      portfolio_owner: 'me',
+      broker: 'SHOONYA',
+      exchange: 'NSE',
+      symbol: 'PFC',
+      trade_type: 'INTRADAY',
+      direction: 'SHORT',
+      entry_price: 309.4,
+      initial_stop_loss: 312.6,
+      exit_price: 308.05,
+      quantity: 115,
+      strategy: 'MIS - Morning Short (Controlled Breakdown)',
+      milestones: {
+        milestone_1: {
+          target_price: 306.2,
+          status: 'PENDING',
+          trailing_stop_loss: 309.05,
+          trailing_stop_loss_trigger: 309.05,
+          trailing_stop_loss_limit: 309.4,
+        },
+        milestone_2: {
+          target_price: 304.6,
+          status: 'PENDING',
+          trailing_stop_loss: 306.2,
+          trailing_stop_loss_trigger: 306.2,
+          trailing_stop_loss_limit: 306.55,
+        },
+        milestone_3: {
+          target_price: 303.0,
+          status: 'PENDING',
+          trailing_stop_loss: 304.6,
+          trailing_stop_loss_trigger: 304.6,
+          trailing_stop_loss_limit: 304.95,
+        },
+      },
+      last_reached_milestone: null,
+      current_trailing_stop_loss: null,
+      notes: 'CLOSED via 3:08 PM time-stop rule.',
+    });
+
+    const parsed = parseRawJsonText(pfcJson);
+    expect(parsed.success).toBe(true);
+
+    const validation = validateTradesPayload({
+      rawTrades: parsed.rawTrades!,
+      householdId,
+      userRole: 'ADMIN',
+      persons: mockPersons,
+      brokers: mockBrokers,
+    });
+
+    expect(validation.isValid).toBe(true);
+    const item = validation.trades[0];
+    expect(item.willAutoClose).toBe(true);
+    expect(item.exitPrice).toBe(308.05);
+    expect(item.exitAt).toBe(new Date('2026-12-21T15:04:32+05:30').toISOString());
+    expect(item.entryAt).toBe(item.exitAt);
+    expect(item.estimatedGrossPnl).toBe(155.25);
+    expect(item.estimatedTotalCharges).toBe(24.42);
+    expect(item.estimatedNetPnl).toBe(130.83);
+    expect(item.milestone1_trailing_sl_trigger).toBe(309.05);
+    expect(item.milestone1_trailing_sl_limit).toBe(309.4);
+    expect(item.milestone2_trailing_sl_trigger).toBe(306.2);
+    expect(item.milestone2_trailing_sl_limit).toBe(306.55);
+    expect(item.milestone3_trailing_sl_trigger).toBe(304.6);
+    expect(item.milestone3_trailing_sl_limit).toBe(304.95);
+
+    const mockSupabase = createMockSupabase({ rpcAvailable: true });
+    const result = await executeTradeImport({
+      validatedTrades: validation.trades,
+      householdId,
+      userId: adminUserId,
+      supabase: mockSupabase as any,
+    });
+
+    expect(result.success).toBe(true);
+    expect(mockSupabase.rpc).not.toHaveBeenCalled();
+    expect(result.summary.successful[0]).toMatchObject({
+      symbol: 'PFC',
+      status: 'CLOSED',
+      exitPrice: 308.05,
+      netPnl: 130.83,
+    });
+    expect(mockSupabase.database.trades[0]).toMatchObject({
+      symbol: 'PFC',
+      status: 'CLOSED',
+      exit_price: 308.05,
+      gross_pnl: 155.25,
+      total_charges: 24.42,
+      net_pnl: 130.83,
+      milestone1_trailing_sl_trigger: 309.05,
+      milestone1_trailing_sl_limit: 309.4,
+      milestone2_trailing_sl_trigger: 306.2,
+      milestone2_trailing_sl_limit: 306.55,
+      milestone3_trailing_sl_trigger: 304.6,
+      milestone3_trailing_sl_limit: 304.95,
+    });
+    expect(mockSupabase.database.trade_milestone_history[0]).toMatchObject({
+      milestone1_trailing_sl_trigger: 309.05,
+      milestone1_trailing_sl_limit: 309.4,
+    });
+  });
+
+  // 15. Intraday LONG loss & MIS alias
+  it('Scenario 15: Auto-closes MIS LONG trade at a loss and rejects RPC usage even without milestones', async () => {
+    const validation = validateTradesPayload({
+      rawTrades: [
+        {
+          portfolio_owner: 'me',
+          broker: 'ZERODHA',
+          exchange: 'NSE',
+          symbol: 'SBIN',
+          trade_type: 'MIS',
+          direction: 'LONG',
+          entry_price: 800,
+          initial_stop_loss: 790,
+          exit_price: 795,
+          quantity: 10,
+        },
+      ],
+      householdId,
+      userRole: 'ADMIN',
+      persons: mockPersons,
+      brokers: mockBrokers,
+    });
+
+    expect(validation.isValid).toBe(true);
+    const item = validation.trades[0];
+    expect(item.tradeType).toBe('INTRADAY');
+    expect(item.willAutoClose).toBe(true);
+    expect(item.estimatedGrossPnl).toBe(-50);
+    expect(item.estimatedTotalCharges!).toBeGreaterThan(0);
+    expect(item.estimatedNetPnl!).toBeLessThan(-50);
+
+    const mockSupabase = createMockSupabase({ rpcAvailable: true });
+    const result = await executeTradeImport({
+      validatedTrades: validation.trades,
+      householdId,
+      userId: adminUserId,
+      supabase: mockSupabase as any,
+    });
+
+    expect(result.success).toBe(true);
+    expect(mockSupabase.rpc).not.toHaveBeenCalled();
+    expect(mockSupabase.database.trades[0].status).toBe('CLOSED');
+    expect(mockSupabase.database.trades[0].exit_price).toBe(795);
+    expect(mockSupabase.database.trades[0].gross_pnl).toBe(-50);
+  });
+
+  // 16. Intraday exit validation errors
+  it('Scenario 16: Rejects invalid intraday exit_price, malformed exit_at, and exit_at earlier than entry_at', () => {
+    const validation = validateTradesPayload({
+      rawTrades: [
+        {
+          portfolio_owner: 'me',
+          broker: 'SHOONYA',
+          exchange: 'NSE',
+          symbol: 'BADEXIT1',
+          trade_type: 'INTRADAY',
+          direction: 'LONG',
+          entry_price: 100,
+          initial_stop_loss: 95,
+          exit_price: -10,
+          quantity: 5,
+        },
+        {
+          portfolio_owner: 'me',
+          broker: 'SHOONYA',
+          exchange: 'NSE',
+          symbol: 'BADEXIT2',
+          trade_type: 'INTRADAY',
+          direction: 'LONG',
+          entry_price: 100,
+          initial_stop_loss: 95,
+          exit_price: 105,
+          entry_at: '2026-12-21T14:00:00+05:30',
+          exit_at: '2026-12-21T10:00:00+05:30',
+          quantity: 5,
+        },
+        {
+          portfolio_owner: 'me',
+          broker: 'SHOONYA',
+          exchange: 'NSE',
+          symbol: 'BADEXIT3',
+          trade_type: 'INTRADAY',
+          direction: 'LONG',
+          entry_price: 100,
+          initial_stop_loss: 95,
+          exit_price: 105,
+          exit_at: 'not-a-timestamp',
+          quantity: 5,
+        },
+      ],
+      householdId,
+      userRole: 'ADMIN',
+      persons: mockPersons,
+      brokers: mockBrokers,
+    });
+
+    expect(validation.isValid).toBe(false);
+    expect(validation.trades[0].fieldErrors.exit_price).toMatch(/positive number/i);
+    expect(validation.trades[1].fieldErrors.exit_at).toMatch(/cannot be earlier/i);
+    expect(validation.trades[2].fieldErrors.exit_at).toMatch(/valid date\/time/i);
+  });
+
+  // 17. Non-intraday trades with exit_price must remain OPEN
+  it('Scenario 17: Does NOT auto-close SWING, DELIVERY, or CNC trades even if exit_price is supplied', async () => {
+    const validation = validateTradesPayload({
+      rawTrades: [
+        {
+          portfolio_owner: 'me',
+          broker: 'ZERODHA',
+          exchange: 'NSE',
+          symbol: 'SWINGCO',
+          trade_type: 'SWING',
+          direction: 'LONG',
+          entry_price: 200,
+          initial_stop_loss: 190,
+          exit_price: 220,
+          quantity: 10,
+        },
+        {
+          portfolio_owner: 'me',
+          broker: 'ZERODHA',
+          exchange: 'NSE',
+          symbol: 'CNCCO',
+          trade_type: 'CNC',
+          direction: 'LONG',
+          entry_price: 200,
+          initial_stop_loss: 190,
+          exit_price: 220,
+          quantity: 10,
+        },
+      ],
+      householdId,
+      userRole: 'ADMIN',
+      persons: mockPersons,
+      brokers: mockBrokers,
+    });
+
+    expect(validation.isValid).toBe(true);
+    for (const item of validation.trades) {
+      expect(item.willAutoClose).toBe(false);
+      expect(item.exitPrice).toBeNull();
+      expect(item.estimatedNetPnl).toBeNull();
+      expect(item.autoCloseSkippedReason).toMatch(/INTRADAY trades only/i);
+    }
+
+    const mockSupabase = createMockSupabase();
+    const result = await executeTradeImport({
+      validatedTrades: validation.trades,
+      householdId,
+      userId: adminUserId,
+      supabase: mockSupabase as any,
+    });
+
+    expect(result.success).toBe(true);
+    expect(mockSupabase.database.trades[0].status).toBe('OPEN');
+    expect(mockSupabase.database.trades[0].exit_price).toBeNull();
+    expect(mockSupabase.database.trades[1].status).toBe('OPEN');
+    expect(mockSupabase.database.trades[1].exit_price).toBeNull();
+  });
+
+  // 18. Missing Migration 009 columns fallback
+  it('Scenario 18: Falls back gracefully when Migration 009 trigger/limit columns are not yet applied in DB', async () => {
+    const validation = validateTradesPayload({
+      rawTrades: [
+        {
+          portfolio_owner: 'me',
+          broker: 'SHOONYA',
+          exchange: 'NSE',
+          symbol: 'PFC',
+          trade_type: 'INTRADAY',
+          direction: 'SHORT',
+          entry_price: 309.4,
+          initial_stop_loss: 312.6,
+          quantity: 115,
+          milestones: {
+            milestone_1: {
+              target_price: 306.2,
+              status: 'PENDING',
+              trailing_stop_loss_trigger: 309.05,
+              trailing_stop_loss_limit: 309.4,
+            },
+          },
+        },
+      ],
+      householdId,
+      userRole: 'ADMIN',
+      persons: mockPersons,
+      brokers: mockBrokers,
+    });
+
+    const mockSupabase = createMockSupabase({ simulateMissingMilestoneColumns: true });
+    const result = await executeTradeImport({
+      validatedTrades: validation.trades,
+      householdId,
+      userId: adminUserId,
+      supabase: mockSupabase as any,
+    });
+
+    expect(result.success).toBe(true);
+    expect(mockSupabase.database.trades[0].symbol).toBe('PFC');
+    expect(mockSupabase.database.trades[0].milestone1_trailing_sl).toBe(309.05);
+    expect(mockSupabase.database.trades[0]).not.toHaveProperty('milestone1_trailing_sl_trigger');
+    expect(mockSupabase.database.trade_milestone_history[0].raw_gemini_input.milestones.milestone_1).toMatchObject({
+      trailing_stop_loss_trigger: 309.05,
+      trailing_stop_loss_limit: 309.4,
+    });
+  });
+
+  // 19. Update existing trade by trade_id with intraday auto-close
+  it('Scenario 19: Auto-closes an existing intraday trade when trade_id and exit_price are provided', async () => {
+    const existingTradeId = 'd1000000-0000-0000-0000-000000000001';
+    const mockSupabase = createMockSupabase({
+      existingTrades: [
+        {
+          id: existingTradeId,
+          household_id: householdId,
+          symbol: 'PFC',
+          current_stop_loss: 312.6,
+          status: 'OPEN',
+        },
+      ],
+    });
+
+    const validation = validateTradesPayload({
+      rawTrades: [
+        {
+          trade_id: existingTradeId,
+          portfolio_owner: 'me',
+          broker: 'SHOONYA',
+          exchange: 'NSE',
+          symbol: 'PFC',
+          trade_type: 'INTRADAY',
+          direction: 'SHORT',
+          entry_price: 309.4,
+          initial_stop_loss: 312.6,
+          exit_price: 308.05,
+          exit_at: '2026-12-21T15:04:32+05:30',
+          quantity: 115,
+          milestones: {
+            milestone_1: {
+              target_price: 306.2,
+              status: 'PENDING',
+              trailing_stop_loss_trigger: 309.05,
+              trailing_stop_loss_limit: 309.4,
+            },
+          },
+        },
+      ],
+      householdId,
+      userRole: 'ADMIN',
+      persons: mockPersons,
+      brokers: mockBrokers,
+    });
+
+    expect(validation.isValid).toBe(true);
+    const result = await executeTradeImport({
+      validatedTrades: validation.trades,
+      householdId,
+      userId: adminUserId,
+      supabase: mockSupabase as any,
+    });
+
+    expect(result.success).toBe(true);
+    expect(mockSupabase.database.trades[0]).toMatchObject({
+      id: existingTradeId,
+      status: 'CLOSED',
+      exit_price: 308.05,
+      gross_pnl: 155.25,
+      total_charges: 24.42,
+      net_pnl: 130.83,
+      milestone1_trailing_sl_trigger: 309.05,
+      milestone1_trailing_sl_limit: 309.4,
+    });
+  });
+
+  // 20. Uses supplied DB feeRatesByKey snapshot consistently
+  it('Scenario 20: Uses supplied feeRatesByKey when computing intraday auto-close P&L preview and DB record', () => {
+    const validation = validateTradesPayload({
+      rawTrades: [
+        {
+          portfolio_owner: 'me',
+          broker: 'SHOONYA',
+          exchange: 'NSE',
+          symbol: 'CUSTOMFEE',
+          trade_type: 'INTRADAY',
+          direction: 'LONG',
+          entry_price: 100,
+          initial_stop_loss: 95,
+          exit_price: 110,
+          quantity: 10,
+        },
+      ],
+      householdId,
+      userRole: 'ADMIN',
+      persons: mockPersons,
+      brokers: mockBrokers,
+      feeRatesByKey: {
+        'SHOONYA:NSE:INTRADAY': {
+          brokerId: mockBrokers[1].id,
+          brokerCode: 'SHOONYA',
+          exchange: 'NSE',
+          productType: 'INTRADAY',
+          capturedAt: '2026-12-21T00:00:00Z',
+          rates: [
+            {
+              chargeType: 'BROKERAGE',
+              rate: 0.01, // 1% per leg = ₹10 + ₹11 = ₹21
+              maxPerOrder: null,
+              appliesToSide: 'BOTH',
+              calculationBasis: 'TURNOVER_PCT',
+              securityGroup: null,
+            },
+          ],
+        },
+      },
+    });
+
+    expect(validation.isValid).toBe(true);
+    expect(validation.trades[0].estimatedGrossPnl).toBe(100);
+    expect(validation.trades[0].estimatedTotalCharges).toBe(21);
+    expect(validation.trades[0].estimatedNetPnl).toBe(79);
   });
 });

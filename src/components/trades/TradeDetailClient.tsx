@@ -49,26 +49,32 @@ export function TradeDetailClient({
   const m1 = {
     target: trade.milestone1Target,
     status: trade.milestone1Status || 'PENDING',
-    trailingSl: trade.milestone1TrailingSl,
+    trigger: trade.milestone1TrailingSlTrigger ?? trade.milestone1TrailingSl,
+    limit: trade.milestone1TrailingSlLimit,
   };
   const m2 = {
     target: trade.milestone2Target,
     status: trade.milestone2Status || 'PENDING',
-    trailingSl: trade.milestone2TrailingSl,
+    trigger: trade.milestone2TrailingSlTrigger ?? trade.milestone2TrailingSl,
+    limit: trade.milestone2TrailingSlLimit,
   };
   const m3 = {
     target: trade.milestone3Target,
     status: trade.milestone3Status || 'PENDING',
-    trailingSl: trade.milestone3TrailingSl,
+    trigger: trade.milestone3TrailingSlTrigger ?? trade.milestone3TrailingSl,
+    limit: trade.milestone3TrailingSlLimit,
   };
 
   const hasMilestones =
     m1.target != null ||
-    m1.trailingSl != null ||
+    m1.trigger != null ||
+    m1.limit != null ||
     m2.target != null ||
-    m2.trailingSl != null ||
+    m2.trigger != null ||
+    m2.limit != null ||
     m3.target != null ||
-    m3.trailingSl != null ||
+    m3.trigger != null ||
+    m3.limit != null ||
     trade.currentTrailingSl != null;
 
   return (
@@ -234,11 +240,22 @@ export function TradeDetailClient({
                     </span>
                   </div>
 
-                  <div>
-                    <span className="text-[10px] text-[var(--muted)] block">Trailing Stop-Loss</span>
-                    <span className="text-xs font-mono font-semibold text-rose-500">
-                      {m.trailingSl != null ? formatINR(m.trailingSl) : '—'}
+                  <div className="rounded-xl bg-rose-500/5 border border-rose-500/20 px-2.5 py-2 space-y-1 font-mono text-[11px]">
+                    <span className="text-[9px] font-sans font-semibold uppercase tracking-wider text-rose-400 block">
+                      SL{idx + 1} Stop-Loss
                     </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-sans text-[var(--muted)] text-[10px]">Trigger</span>
+                      <span className="font-bold text-rose-500">
+                        {m.trigger != null ? formatINR(m.trigger) : '—'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-sans text-[var(--muted)] text-[10px]">Limit</span>
+                      <span className="font-semibold text-rose-400">
+                        {m.limit != null ? formatINR(m.limit) : '—'}
+                      </span>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -300,10 +317,34 @@ export function TradeDetailClient({
                         </span>
                         <span className="text-[var(--muted)]">{formatDate(h.createdAt)}</span>
                       </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] text-[var(--muted)]">
-                        <span>M1: {h.milestone1Target ? formatINR(h.milestone1Target) : '—'}</span>
-                        <span>M2: {h.milestone2Target ? formatINR(h.milestone2Target) : '—'}</span>
-                        <span>M3: {h.milestone3Target ? formatINR(h.milestone3Target) : '—'}</span>
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-[10px] text-[var(--muted)]">
+                        <span>
+                          M1: {h.milestone1Target ? formatINR(h.milestone1Target) : '—'}
+                          {(h.milestone1TrailingSlTrigger ?? h.milestone1TrailingSl) != null
+                            ? ` • Trig ${formatINR((h.milestone1TrailingSlTrigger ?? h.milestone1TrailingSl)!)}`
+                            : ''}
+                          {h.milestone1TrailingSlLimit != null
+                            ? ` / Lmt ${formatINR(h.milestone1TrailingSlLimit)}`
+                            : ''}
+                        </span>
+                        <span>
+                          M2: {h.milestone2Target ? formatINR(h.milestone2Target) : '—'}
+                          {(h.milestone2TrailingSlTrigger ?? h.milestone2TrailingSl) != null
+                            ? ` • Trig ${formatINR((h.milestone2TrailingSlTrigger ?? h.milestone2TrailingSl)!)}`
+                            : ''}
+                          {h.milestone2TrailingSlLimit != null
+                            ? ` / Lmt ${formatINR(h.milestone2TrailingSlLimit)}`
+                            : ''}
+                        </span>
+                        <span>
+                          M3: {h.milestone3Target ? formatINR(h.milestone3Target) : '—'}
+                          {(h.milestone3TrailingSlTrigger ?? h.milestone3TrailingSl) != null
+                            ? ` • Trig ${formatINR((h.milestone3TrailingSlTrigger ?? h.milestone3TrailingSl)!)}`
+                            : ''}
+                          {h.milestone3TrailingSlLimit != null
+                            ? ` / Lmt ${formatINR(h.milestone3TrailingSlLimit)}`
+                            : ''}
+                        </span>
                         <span>Active SL: {h.currentTrailingSl ? formatINR(h.currentTrailingSl) : '—'}</span>
                       </div>
                       {h.notes && (

@@ -85,7 +85,7 @@ function deduplicateRates(rates: FeeRate[], exchange: ExchangeCode): FeeRate[] {
  * Fallback rates if DB fetch fails.
  * These mirror the seed data values.
  */
-function getHardcodedFallbackRates(
+export function getHardcodedFallbackRates(
   brokerCode: BrokerCode,
   exchange: ExchangeCode,
   productType: TradeType
@@ -176,4 +176,59 @@ function getHardcodedFallbackRates(
     capturedAt: new Date().toISOString(),
     sourceUrl: undefined,
   };
+}
+
+/**
+ * Fetches active intraday fee-rate snapshots for all unique broker/exchange pairs
+ * in parallel, keyed as `${brokerCode}:${exchange}:INTRADAY`.
+ */
+export async function fetchIntradayFeeRatesByKey(
+  brokers: { id: string; code: string; name: string }[],
+  rawTrades: Record<string, unknown>[]
+): Promise<Record<string, FeeRateSnapshot>> {
+  const needed = new Map<string, { brokerId: string; brokerCode: BrokerCode; exchange: ExchangeCode }>();
+
+  for (const raw of rawTrades) {
+    const rawType = String(raw.trade_type ?? raw.tradeType ?? raw.trading_type ?? raw.tradingType ?? '').trim().toUpperCase();
+    if (rawType !== 'INTRADAY' && rawType !== 'MIS') continue;
+    const rawExit = raw.exit_price ?? raw.exitPrice;
+    if (rawExit === undefined || rawExit === null || rawExit === '') continue;
+
+    const rawBroker = String(raw.broker ?? raw.broker_name ?? 'ZERODHA').trim().toUpperCase();
+    const brokerCode: BrokerCode | null =
+      rawBroker === 'SHOONYA' ? 'SHOONYA' : rawBroker === 'ZERODHA' || rawBroker === 'KITE' ? 'KITE' : null;
+    if (!brokerCode) continue;
+
+    const exchange: ExchangeCode =
+      String(raw.exchange ?? 'NSE').trim().toUpperCase() === 'BSE' ? 'BSE' : 'NSE';
+
+    const matchedBroker = brokers.find(
+      (b) =>
+        b.code === brokerCode ||
+        (brokerCode === 'KITE' && b.name.toLowerCase().includes('zerodha')) ||
+        (brokerCode === 'SHOONYA' && b.name.toLowerCase().includes('shoonya'))
+    );
+    if (!matchedBroker) continue;
+
+    const key = `${brokerCode}:${exchange}:INTRADAY`;
+    if (!needed.has(key)) {
+      needed.set(key, { brokerId: matchedBroker.id, brokerCode, exchange });
+    }
+  }
+
+  if (needed.size === 0) return {};
+
+  const entries = await Promise.all(
+    Array.from(needed.entries()).map(async ([key, cfg]) => {
+      const snapshot = await fetchFeeRatesSnapshot(
+        cfg.brokerId,
+        cfg.brokerCode,
+        cfg.exchange,
+        'INTRADAY'
+      );
+      return [key, snapshot] as const;
+    })
+  );
+
+  return Object.fromEntries(entries);
 }

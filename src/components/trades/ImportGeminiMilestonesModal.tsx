@@ -47,21 +47,29 @@ const EXAMPLE_GEMINI_JSON = `{
     "milestone_1": {
       "target_price": 254.10,
       "status": "PENDING",
-      "trailing_stop_loss": 241.00
+      "trailing_stop_loss": 241.00,
+      "trailing_stop_loss_trigger": 241.00,
+      "trailing_stop_loss_limit": 240.50
     },
     "milestone_2": {
       "target_price": 258.85,
       "status": "PENDING",
-      "trailing_stop_loss": 254.10
+      "trailing_stop_loss": 254.10,
+      "trailing_stop_loss_trigger": 254.10,
+      "trailing_stop_loss_limit": 253.60
     },
     "milestone_3": {
       "target_price": 266.40,
       "status": "PENDING",
-      "trailing_stop_loss": 258.85
+      "trailing_stop_loss": 258.85,
+      "trailing_stop_loss_trigger": 258.85,
+      "trailing_stop_loss_limit": 258.35
     }
   },
   "last_reached_milestone": null,
   "current_trailing_stop_loss": null,
+  "exit_price": null,
+  "exit_at": null,
   "notes": "Filled 30 shares at 239.94 (15:08:41 IST). On M1 (254.10), trail stop to SL2 Estimated Net Breakeven (241.00); on M2 (258.85), trail stop to SL3 (254.10); M3 target at 266.40."
 }`;
 
@@ -398,19 +406,85 @@ export function ImportGeminiMilestonesModal({
               </div>
             )}
 
+            {/* Intraday Auto-Close P&L Preview (before importing & closing) */}
+            {preview.autoClosePreview && (
+              <div
+                className={`p-3.5 rounded-2xl border space-y-2 font-mono text-xs ${
+                  preview.autoClosePreview.netPnl >= 0
+                    ? 'bg-emerald-500/5 border-emerald-500/25'
+                    : 'bg-rose-500/5 border-rose-500/25'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-sans text-[11px] font-bold text-[var(--foreground)] flex items-center gap-1.5">
+                    <CheckCircle2
+                      className={`w-3.5 h-3.5 ${
+                        preview.autoClosePreview.netPnl >= 0 ? 'text-emerald-500' : 'text-rose-400'
+                      }`}
+                    />
+                    Intraday Auto-Close P&amp;L Preview
+                  </span>
+                  <span className="text-[10px] text-[var(--muted)]">
+                    Exit @ {formatINR(preview.autoClosePreview.exitPrice)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="p-2 rounded-xl bg-[var(--card)] border border-[var(--border)]">
+                    <span className="text-[9px] font-sans uppercase text-[var(--muted)] block">Gross P&amp;L</span>
+                    <span
+                      className={`font-bold ${
+                        preview.autoClosePreview.grossPnl >= 0 ? 'text-emerald-500' : 'text-rose-400'
+                      }`}
+                    >
+                      {formatINR(preview.autoClosePreview.grossPnl, { showSign: true })}
+                    </span>
+                  </div>
+                  <div className="p-2 rounded-xl bg-[var(--card)] border border-[var(--border)]">
+                    <span className="text-[9px] font-sans uppercase text-[var(--muted)] block">Est. Charges</span>
+                    <span className="font-bold text-amber-500">
+                      {formatINR(preview.autoClosePreview.totalCharges)}
+                    </span>
+                  </div>
+                  <div className="p-2 rounded-xl bg-[var(--card)] border border-[var(--border)]">
+                    <span className="text-[9px] font-sans uppercase text-[var(--muted)] block">Est. Net P&amp;L</span>
+                    <span
+                      className={`font-bold ${
+                        preview.autoClosePreview.netPnl >= 0 ? 'text-emerald-500' : 'text-rose-400'
+                      }`}
+                    >
+                      {formatINR(preview.autoClosePreview.netPnl, { showSign: true })}
+                    </span>
+                  </div>
+                </div>
+                <p className="font-sans text-[10px] text-[var(--muted)]">
+                  Importing as a new intraday trade will auto-close it at{' '}
+                  <span className="font-mono font-semibold text-[var(--foreground)]">
+                    {formatINR(preview.autoClosePreview.exitPrice)}
+                  </span>
+                  .
+                </p>
+              </div>
+            )}
+
+            {preview.autoCloseSkippedReason && (
+              <div className="text-[11px] text-blue-300 bg-blue-500/10 p-2.5 rounded-xl border border-blue-500/20">
+                {preview.autoCloseSkippedReason}
+              </div>
+            )}
+
             {/* Milestones 1, 2, 3 Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {[
-                { title: 'Milestone 1', item: m.milestone1, delay: 'stagger-1' },
-                { title: 'Milestone 2', item: m.milestone2, delay: 'stagger-2' },
-                { title: 'Milestone 3', item: m.milestone3, delay: 'stagger-3' },
-              ].map(({ title, item, delay }, idx) => (
+                { title: 'M1', slTitle: 'SL1', item: m.milestone1, delay: 'stagger-1' },
+                { title: 'M2', slTitle: 'SL2', item: m.milestone2, delay: 'stagger-2' },
+                { title: 'M3', slTitle: 'SL3', item: m.milestone3, delay: 'stagger-3' },
+              ].map(({ title, slTitle, item, delay }, idx) => (
                 <div
                   key={idx}
-                  className={`p-3.5 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-1.5 card-hover animate-slide-up ${delay}`}
+                  className={`p-3.5 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-2 card-hover animate-slide-up ${delay}`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-purple-400">
                       {title}
                     </span>
                     <span
@@ -431,11 +505,26 @@ export function ImportGeminiMilestonesModal({
                       {item.targetPrice != null ? formatINR(item.targetPrice) : '—'}
                     </span>
                   </div>
-                  <div>
-                    <span className="text-[10px] text-[var(--muted)] block">Trailing Stop-Loss</span>
-                    <span className="text-xs font-mono font-semibold text-rose-400">
-                      {item.trailingStopLoss != null ? formatINR(item.trailingStopLoss) : '—'}
+                  <div className="rounded-lg bg-rose-500/5 border border-rose-500/20 px-2 py-1.5 space-y-0.5 font-mono text-[10px]">
+                    <span className="text-[9px] font-sans font-semibold text-rose-400 uppercase block">
+                      {slTitle} Stop-Loss
                     </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-sans text-[var(--muted)]">Trigger</span>
+                      <span className="font-semibold text-rose-400">
+                        {(item.trailingStopLossTrigger ?? item.trailingStopLoss) != null
+                          ? formatINR((item.trailingStopLossTrigger ?? item.trailingStopLoss)!)
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-sans text-[var(--muted)]">Limit</span>
+                      <span className="font-semibold text-rose-300">
+                        {item.trailingStopLossLimit != null
+                          ? formatINR(item.trailingStopLossLimit)
+                          : '—'}
+                      </span>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -496,7 +585,13 @@ export function ImportGeminiMilestonesModal({
               className="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-semibold text-xs shadow-md hover:shadow-lg transition-all disabled:opacity-50 flex items-center gap-1.5"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>{isCreatingTrade ? 'Importing Trade...' : 'Import as New Trade'}</span>
+              <span>
+                {isCreatingTrade
+                  ? 'Importing Trade...'
+                  : preview.autoClosePreview
+                  ? 'Import & Close Trade'
+                  : 'Import as New Trade'}
+              </span>
             </button>
           )}
 

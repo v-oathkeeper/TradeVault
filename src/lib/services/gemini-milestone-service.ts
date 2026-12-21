@@ -8,9 +8,19 @@
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import {
   parseAndValidateGeminiJson,
+  isMissingMilestoneColumnError,
+  stripMilestoneTriggerLimitColumns,
+  extractMilestoneTriggerLimitsFromRawInput,
   type NormalizedGeminiMilestones,
   type TradeDetailsItem,
 } from '@/lib/validation/gemini-schema';
+import { calculateGrossPnl } from '@/lib/calculations/pnl';
+import { calculateFeesForTrade } from '@/lib/calculations/fee-engine';
+import { toDecimal } from '@/lib/calculations/decimal-utils';
+import {
+  fetchFeeRatesSnapshot,
+  getHardcodedFallbackRates,
+} from '@/lib/calculations/db-fee-rates';
 import type { TradeMilestoneHistoryEntry } from '@/types/app';
 
 export interface MilestonePreviewResult {
@@ -27,6 +37,14 @@ export interface MilestonePreviewResult {
   } | null;
   tradeDetails?: TradeDetailsItem;
   milestones?: NormalizedGeminiMilestones;
+  autoClosePreview?: {
+    exitPrice: number;
+    exitAt: string | null;
+    grossPnl: number;
+    totalCharges: number;
+    netPnl: number;
+  } | null;
+  autoCloseSkippedReason?: string | null;
 }
 
 /**
@@ -69,6 +87,59 @@ export async function previewGeminiMilestones(
   }
 
   const matched = trades && trades.length > 0 ? trades[0] : null;
+  const details = parsed.data.tradeDetails;
+
+  let autoClosePreview: MilestonePreviewResult['autoClosePreview'] = null;
+  let autoCloseSkippedReason: string | null = null;
+
+  if (details?.exitPrice != null && details.exitPrice > 0) {
+    if (details.tradeType === 'INTRADAY') {
+      if (details.entryPrice != null && details.entryPrice > 0 && details.quantity != null && details.quantity > 0) {
+        const upperBroker = details.broker.toUpperCase();
+        const brokerCode: 'KITE' | 'SHOONYA' = upperBroker === 'SHOONYA' ? 'SHOONYA' : 'KITE';
+        const { data: brokerRow } = await supabase
+          .from('brokers')
+          .select('id, code')
+          .eq('code', brokerCode)
+          .maybeSingle();
+
+        const feeRates = brokerRow
+          ? await fetchFeeRatesSnapshot(brokerRow.id, brokerCode, details.exchange, 'INTRADAY')
+          : getHardcodedFallbackRates(brokerCode, details.exchange, 'INTRADAY');
+
+        const gross = calculateGrossPnl({
+          direction: details.direction,
+          entryPrice: details.entryPrice,
+          exitPrice: details.exitPrice,
+          quantity: details.quantity,
+        });
+        const charges = calculateFeesForTrade({
+          broker: brokerCode,
+          exchange: details.exchange,
+          tradeType: 'INTRADAY',
+          direction: details.direction,
+          entryPrice: details.entryPrice,
+          exitPrice: details.exitPrice,
+          quantity: details.quantity,
+          feeRates,
+          isDpEvent: false,
+        });
+        const grossPnl = gross.toNumber();
+        const totalCharges = charges.totalCharges;
+        const netPnl = gross.minus(toDecimal(totalCharges)).toNumber();
+
+        autoClosePreview = {
+          exitPrice: details.exitPrice,
+          exitAt: details.exitAt ?? parsed.data.timestamp ?? null,
+          grossPnl,
+          totalCharges,
+          netPnl,
+        };
+      }
+    } else {
+      autoCloseSkippedReason = `Auto-close on import applies to INTRADAY trades only. This ${details.tradeType} trade will be imported as OPEN.`;
+    }
+  }
 
   return {
     valid: true,
@@ -83,8 +154,10 @@ export async function previewGeminiMilestones(
           tradeType: matched.trade_type,
         }
       : null,
-    tradeDetails: parsed.data.tradeDetails,
+    tradeDetails: details,
     milestones: parsed.data,
+    autoClosePreview,
+    autoCloseSkippedReason,
   };
 }
 
@@ -120,29 +193,68 @@ export async function applyGeminiMilestones(
   const currentTrailingSl = milestonesData.currentTrailingStopLoss;
   const updatedAt = milestonesData.timestamp || new Date().toISOString();
 
+  let normalizedRawInput: unknown = null;
+  if (typeof rawJson === 'string') {
+    try {
+      const clean = rawJson
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      normalizedRawInput = JSON.parse(clean);
+    } catch {
+      normalizedRawInput = rawJson;
+    }
+  } else if (rawJson != null) {
+    normalizedRawInput = JSON.parse(JSON.stringify(rawJson));
+  }
+
+  const m1Trigger = m1.trailingStopLossTrigger ?? m1.trailingStopLoss ?? null;
+  const m1Limit = m1.trailingStopLossLimit ?? null;
+  const m2Trigger = m2.trailingStopLossTrigger ?? m2.trailingStopLoss ?? null;
+  const m2Limit = m2.trailingStopLossLimit ?? null;
+  const m3Trigger = m3.trailingStopLossTrigger ?? m3.trailingStopLoss ?? null;
+  const m3Limit = m3.trailingStopLossLimit ?? null;
+
   // 2. Insert into trade_milestone_history
-  const { data: historyData, error: historyError } = await (supabase as any)
+  const historyPayload: Record<string, unknown> = {
+    trade_id: tradeId,
+    milestone1_target: m1.targetPrice,
+    milestone1_status: m1.status,
+    milestone1_trailing_sl: m1.trailingStopLoss ?? m1Trigger,
+    milestone1_trailing_sl_trigger: m1Trigger,
+    milestone1_trailing_sl_limit: m1Limit,
+    milestone2_target: m2.targetPrice,
+    milestone2_status: m2.status,
+    milestone2_trailing_sl: m2.trailingStopLoss ?? m2Trigger,
+    milestone2_trailing_sl_trigger: m2Trigger,
+    milestone2_trailing_sl_limit: m2Limit,
+    milestone3_target: m3.targetPrice,
+    milestone3_status: m3.status,
+    milestone3_trailing_sl: m3.trailingStopLoss ?? m3Trigger,
+    milestone3_trailing_sl_trigger: m3Trigger,
+    milestone3_trailing_sl_limit: m3Limit,
+    current_trailing_sl: currentTrailingSl,
+    last_reached_milestone: milestonesData.lastReachedMilestone,
+    notes: milestonesData.notes || null,
+    raw_gemini_input: normalizedRawInput,
+    created_by: userId,
+    created_at: updatedAt,
+  };
+
+  let { data: historyData, error: historyError } = await (supabase as any)
     .from('trade_milestone_history')
-    .insert({
-      trade_id: tradeId,
-      milestone1_target: m1.targetPrice,
-      milestone1_status: m1.status,
-      milestone1_trailing_sl: m1.trailingStopLoss,
-      milestone2_target: m2.targetPrice,
-      milestone2_status: m2.status,
-      milestone2_trailing_sl: m2.trailingStopLoss,
-      milestone3_target: m3.targetPrice,
-      milestone3_status: m3.status,
-      milestone3_trailing_sl: m3.trailingStopLoss,
-      current_trailing_sl: currentTrailingSl,
-      last_reached_milestone: milestonesData.lastReachedMilestone,
-      notes: milestonesData.notes || null,
-      raw_gemini_input: rawJson ? JSON.parse(JSON.stringify(rawJson)) : null,
-      created_by: userId,
-      created_at: updatedAt,
-    })
+    .insert(historyPayload)
     .select('id')
     .single();
+
+  if (historyError && isMissingMilestoneColumnError(historyError)) {
+    ({ data: historyData, error: historyError } = await (supabase as any)
+      .from('trade_milestone_history')
+      .insert(stripMilestoneTriggerLimitColumns(historyPayload))
+      .select('id')
+      .single());
+  }
 
   if (historyError) {
     // If table doesn't exist yet, we still update the trades table
@@ -153,13 +265,19 @@ export async function applyGeminiMilestones(
   const updatePayload: Record<string, unknown> = {
     milestone1_target: m1.targetPrice,
     milestone1_status: m1.status,
-    milestone1_trailing_sl: m1.trailingStopLoss,
+    milestone1_trailing_sl: m1.trailingStopLoss ?? m1Trigger,
+    milestone1_trailing_sl_trigger: m1Trigger,
+    milestone1_trailing_sl_limit: m1Limit,
     milestone2_target: m2.targetPrice,
     milestone2_status: m2.status,
-    milestone2_trailing_sl: m2.trailingStopLoss,
+    milestone2_trailing_sl: m2.trailingStopLoss ?? m2Trigger,
+    milestone2_trailing_sl_trigger: m2Trigger,
+    milestone2_trailing_sl_limit: m2Limit,
     milestone3_target: m3.targetPrice,
     milestone3_status: m3.status,
-    milestone3_trailing_sl: m3.trailingStopLoss,
+    milestone3_trailing_sl: m3.trailingStopLoss ?? m3Trigger,
+    milestone3_trailing_sl_trigger: m3Trigger,
+    milestone3_trailing_sl_limit: m3Limit,
     current_trailing_sl: currentTrailingSl,
     last_reached_milestone: milestonesData.lastReachedMilestone,
     milestones_updated_at: updatedAt,
@@ -183,11 +301,19 @@ export async function applyGeminiMilestones(
     });
   }
 
-  const { error: updateError } = await supabase
+  let { error: updateError } = await supabase
     .from('trades')
     .update(updatePayload as any)
     .eq('id', tradeId)
     .eq('household_id', householdId);
+
+  if (updateError && isMissingMilestoneColumnError(updateError)) {
+    ({ error: updateError } = await supabase
+      .from('trades')
+      .update(stripMilestoneTriggerLimitColumns(updatePayload) as any)
+      .eq('id', tradeId)
+      .eq('household_id', householdId));
+  }
 
   if (updateError) {
     throw new Error(`Failed to update trade milestones: ${updateError.message}`);
@@ -217,23 +343,54 @@ export async function getTradeMilestoneHistory(
     return [];
   }
 
-  return (data ?? []).map((row: any) => ({
-    id: row.id,
-    tradeId: row.trade_id,
-    milestone1Target: row.milestone1_target != null ? Number(row.milestone1_target) : null,
-    milestone1Status: row.milestone1_status,
-    milestone1TrailingSl: row.milestone1_trailing_sl != null ? Number(row.milestone1_trailing_sl) : null,
-    milestone2Target: row.milestone2_target != null ? Number(row.milestone2_target) : null,
-    milestone2Status: row.milestone2_status,
-    milestone2TrailingSl: row.milestone2_trailing_sl != null ? Number(row.milestone2_trailing_sl) : null,
-    milestone3Target: row.milestone3_target != null ? Number(row.milestone3_target) : null,
-    milestone3Status: row.milestone3_status,
-    milestone3TrailingSl: row.milestone3_trailing_sl != null ? Number(row.milestone3_trailing_sl) : null,
-    currentTrailingSl: row.current_trailing_sl != null ? Number(row.current_trailing_sl) : null,
-    lastReachedMilestone: row.last_reached_milestone,
-    notes: row.notes,
-    rawGeminiInput: row.raw_gemini_input,
-    createdBy: row.created_by,
-    createdAt: row.created_at,
-  }));
+  return (data ?? []).map((row: any) => {
+    const rawLimits = extractMilestoneTriggerLimitsFromRawInput(row.raw_gemini_input);
+    const m1Sl = row.milestone1_trailing_sl != null ? Number(row.milestone1_trailing_sl) : null;
+    const m2Sl = row.milestone2_trailing_sl != null ? Number(row.milestone2_trailing_sl) : null;
+    const m3Sl = row.milestone3_trailing_sl != null ? Number(row.milestone3_trailing_sl) : null;
+
+    return {
+      id: row.id,
+      tradeId: row.trade_id,
+      milestone1Target: row.milestone1_target != null ? Number(row.milestone1_target) : null,
+      milestone1Status: row.milestone1_status,
+      milestone1TrailingSl: m1Sl,
+      milestone1TrailingSlTrigger:
+        row.milestone1_trailing_sl_trigger != null
+          ? Number(row.milestone1_trailing_sl_trigger)
+          : rawLimits.milestone1_trailing_sl_trigger ?? m1Sl,
+      milestone1TrailingSlLimit:
+        row.milestone1_trailing_sl_limit != null
+          ? Number(row.milestone1_trailing_sl_limit)
+          : rawLimits.milestone1_trailing_sl_limit,
+      milestone2Target: row.milestone2_target != null ? Number(row.milestone2_target) : null,
+      milestone2Status: row.milestone2_status,
+      milestone2TrailingSl: m2Sl,
+      milestone2TrailingSlTrigger:
+        row.milestone2_trailing_sl_trigger != null
+          ? Number(row.milestone2_trailing_sl_trigger)
+          : rawLimits.milestone2_trailing_sl_trigger ?? m2Sl,
+      milestone2TrailingSlLimit:
+        row.milestone2_trailing_sl_limit != null
+          ? Number(row.milestone2_trailing_sl_limit)
+          : rawLimits.milestone2_trailing_sl_limit,
+      milestone3Target: row.milestone3_target != null ? Number(row.milestone3_target) : null,
+      milestone3Status: row.milestone3_status,
+      milestone3TrailingSl: m3Sl,
+      milestone3TrailingSlTrigger:
+        row.milestone3_trailing_sl_trigger != null
+          ? Number(row.milestone3_trailing_sl_trigger)
+          : rawLimits.milestone3_trailing_sl_trigger ?? m3Sl,
+      milestone3TrailingSlLimit:
+        row.milestone3_trailing_sl_limit != null
+          ? Number(row.milestone3_trailing_sl_limit)
+          : rawLimits.milestone3_trailing_sl_limit,
+      currentTrailingSl: row.current_trailing_sl != null ? Number(row.current_trailing_sl) : null,
+      lastReachedMilestone: row.last_reached_milestone,
+      notes: row.notes,
+      rawGeminiInput: row.raw_gemini_input,
+      createdBy: row.created_by,
+      createdAt: row.created_at,
+    };
+  });
 }

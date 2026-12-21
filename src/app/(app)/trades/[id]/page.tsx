@@ -72,6 +72,10 @@ export default async function TradeDetailPage({ params }: TradeDetailPageProps) 
     }));
 
   const tradeData = trade as any;
+  const latestHistory = milestoneHistory[0];
+  const m1Sl = tradeData.milestone1_trailing_sl != null ? Number(tradeData.milestone1_trailing_sl) : null;
+  const m2Sl = tradeData.milestone2_trailing_sl != null ? Number(tradeData.milestone2_trailing_sl) : null;
+  const m3Sl = tradeData.milestone3_trailing_sl != null ? Number(tradeData.milestone3_trailing_sl) : null;
 
   const tradeMapped: Trade = {
     id: trade.id,
@@ -101,13 +105,37 @@ export default async function TradeDetailPage({ params }: TradeDetailPageProps) 
     // Gemini Milestones
     milestone1Target: tradeData.milestone1_target != null ? Number(tradeData.milestone1_target) : null,
     milestone1Status: tradeData.milestone1_status,
-    milestone1TrailingSl: tradeData.milestone1_trailing_sl != null ? Number(tradeData.milestone1_trailing_sl) : null,
+    milestone1TrailingSl: m1Sl,
+    milestone1TrailingSlTrigger:
+      tradeData.milestone1_trailing_sl_trigger != null
+        ? Number(tradeData.milestone1_trailing_sl_trigger)
+        : latestHistory?.milestone1TrailingSlTrigger ?? m1Sl,
+    milestone1TrailingSlLimit:
+      tradeData.milestone1_trailing_sl_limit != null
+        ? Number(tradeData.milestone1_trailing_sl_limit)
+        : latestHistory?.milestone1TrailingSlLimit ?? null,
     milestone2Target: tradeData.milestone2_target != null ? Number(tradeData.milestone2_target) : null,
     milestone2Status: tradeData.milestone2_status,
-    milestone2TrailingSl: tradeData.milestone2_trailing_sl != null ? Number(tradeData.milestone2_trailing_sl) : null,
+    milestone2TrailingSl: m2Sl,
+    milestone2TrailingSlTrigger:
+      tradeData.milestone2_trailing_sl_trigger != null
+        ? Number(tradeData.milestone2_trailing_sl_trigger)
+        : latestHistory?.milestone2TrailingSlTrigger ?? m2Sl,
+    milestone2TrailingSlLimit:
+      tradeData.milestone2_trailing_sl_limit != null
+        ? Number(tradeData.milestone2_trailing_sl_limit)
+        : latestHistory?.milestone2TrailingSlLimit ?? null,
     milestone3Target: tradeData.milestone3_target != null ? Number(tradeData.milestone3_target) : null,
     milestone3Status: tradeData.milestone3_status,
-    milestone3TrailingSl: tradeData.milestone3_trailing_sl != null ? Number(tradeData.milestone3_trailing_sl) : null,
+    milestone3TrailingSl: m3Sl,
+    milestone3TrailingSlTrigger:
+      tradeData.milestone3_trailing_sl_trigger != null
+        ? Number(tradeData.milestone3_trailing_sl_trigger)
+        : latestHistory?.milestone3TrailingSlTrigger ?? m3Sl,
+    milestone3TrailingSlLimit:
+      tradeData.milestone3_trailing_sl_limit != null
+        ? Number(tradeData.milestone3_trailing_sl_limit)
+        : latestHistory?.milestone3TrailingSlLimit ?? null,
     currentTrailingSl: tradeData.current_trailing_sl != null ? Number(tradeData.current_trailing_sl) : null,
     lastReachedMilestone: tradeData.last_reached_milestone,
     milestonesUpdatedAt: tradeData.milestones_updated_at,

@@ -13,11 +13,86 @@ import {
 } from '@/lib/validation/import-schema';
 import {
   parseAndValidateGeminiJson,
+  isMissingMilestoneColumnError,
+  stripMilestoneTriggerLimitColumns,
   type NormalizedGeminiMilestones,
 } from '@/lib/validation/gemini-schema';
+import { calculateGrossPnl } from '@/lib/calculations/pnl';
+import { calculateFeesForTrade } from '@/lib/calculations/fee-engine';
+import { toDecimal } from '@/lib/calculations/decimal-utils';
+import { getHardcodedFallbackRates } from '@/lib/calculations/db-fee-rates';
+import type { FeeRateSnapshot } from '@/lib/calculations/types';
 import { UUID_REGEX } from '@/lib/validation/schemas';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/types/database';
+
+/**
+ * Computes exact gross P&L, broker charges, and net P&L for an intraday trade
+ * auto-closed during import using Decimal.js precision.
+ */
+export function computeIntradayAutoCloseMetrics({
+  brokerCode,
+  exchange,
+  direction,
+  entryPrice,
+  exitPrice,
+  quantity,
+  feeRates,
+}: {
+  brokerCode: 'KITE' | 'SHOONYA';
+  exchange: 'NSE' | 'BSE';
+  direction: 'LONG' | 'SHORT';
+  entryPrice: number;
+  exitPrice: number;
+  quantity: number;
+  feeRates?: FeeRateSnapshot;
+}): {
+  grossPnl: number;
+  totalCharges: number;
+  netPnl: number;
+  chargesBreakdown: Record<string, unknown>;
+} {
+  const resolvedFeeRates =
+    feeRates ?? getHardcodedFallbackRates(brokerCode, exchange, 'INTRADAY');
+
+  const gross = calculateGrossPnl({
+    direction,
+    entryPrice,
+    exitPrice,
+    quantity,
+  });
+
+  const charges = calculateFeesForTrade({
+    broker: brokerCode,
+    exchange,
+    tradeType: 'INTRADAY',
+    direction,
+    entryPrice,
+    exitPrice,
+    quantity,
+    feeRates: resolvedFeeRates,
+    isDpEvent: false,
+  });
+
+  const grossPnl = gross.toNumber();
+  const totalCharges = charges.totalCharges;
+  const netPnl = gross.minus(toDecimal(totalCharges)).toNumber();
+
+  return {
+    grossPnl,
+    totalCharges,
+    netPnl,
+    chargesBreakdown: { ...charges, grossPnl, netPnl },
+  };
+}
+
+/** Builds the canonical fee-rate lookup key for intraday import auto-close. */
+export function makeIntradayFeeRateKey(
+  brokerCode: 'KITE' | 'SHOONYA',
+  exchange: 'NSE' | 'BSE'
+): string {
+  return `${brokerCode}:${exchange}:INTRADAY`;
+}
 
 export interface PersonContext {
   id: string;
@@ -381,6 +456,7 @@ export function validateTradesPayload({
   persons,
   brokers,
   existingOpenTrades = [],
+  feeRatesByKey,
 }: {
   rawTrades: Record<string, unknown>[];
   schemaVersion?: string;
@@ -389,6 +465,7 @@ export function validateTradesPayload({
   persons: PersonContext[];
   brokers: BrokerContext[];
   existingOpenTrades?: ExistingTradeContext[];
+  feeRatesByKey?: Record<string, FeeRateSnapshot>;
 }): ImportValidationResult {
   const validatedItems: ValidatedTradeItem[] = [];
   const batchKeysSeen = new Set<string>();
@@ -647,6 +724,113 @@ export function validateTradesPayload({
       }
     }
 
+    // 10b. Optional Entry/Exit timestamps & Intraday-only Auto-Close logic
+    const parseIsoOrError = (
+      rawVal: unknown,
+      fieldName: string,
+      label: string
+    ): string | null => {
+      if (rawVal === undefined || rawVal === null || rawVal === '') return null;
+      if (typeof rawVal !== 'string') {
+        const msg = `${label} must be a valid ISO date/time string`;
+        errors.push(msg);
+        fieldErrors[fieldName] = msg;
+        return null;
+      }
+      const trimmed = rawVal.trim();
+      if (!trimmed) return null;
+      const d = new Date(trimmed);
+      if (isNaN(d.getTime())) {
+        const msg = `${label} must be a valid date/time, received "${trimmed}"`;
+        errors.push(msg);
+        fieldErrors[fieldName] = msg;
+        return null;
+      }
+      return d.toISOString();
+    };
+
+    const rawEntryAt = raw.entry_at ?? raw.entryAt;
+    const rawExitPrice = raw.exit_price ?? raw.exitPrice;
+    const rawExitAt = raw.exit_at ?? raw.exitAt;
+
+    let entryAt = parseIsoOrError(rawEntryAt, 'entry_at', 'Entry date/time');
+    let exitPrice: number | null = null;
+    let exitAt: string | null = null;
+    let willAutoClose = false;
+    let autoCloseSkippedReason: string | null = null;
+    let estimatedGrossPnl: number | null = null;
+    let estimatedTotalCharges: number | null = null;
+    let estimatedNetPnl: number | null = null;
+    let chargesBreakdown: Record<string, unknown> | null = null;
+
+    const hasRawExitPrice =
+      rawExitPrice !== undefined && rawExitPrice !== null && rawExitPrice !== '';
+
+    if (hasRawExitPrice) {
+      if (tradeType === 'INTRADAY') {
+        const parsedExit =
+          typeof rawExitPrice === 'number' ? rawExitPrice : Number(rawExitPrice);
+        if (!Number.isFinite(parsedExit) || parsedExit <= 0) {
+          const msg = `Exit price must be a positive number (> 0), received "${String(rawExitPrice)}"`;
+          errors.push(msg);
+          fieldErrors.exit_price = msg;
+        } else {
+          exitPrice = parsedExit;
+          willAutoClose = true;
+        }
+
+        if (rawExitAt !== undefined && rawExitAt !== null && rawExitAt !== '') {
+          exitAt = parseIsoOrError(rawExitAt, 'exit_at', 'Exit date/time');
+        } else if (typeof raw.updated_at === 'string' && raw.updated_at.trim()) {
+          const updatedDate = new Date(raw.updated_at.trim());
+          if (!isNaN(updatedDate.getTime())) {
+            exitAt = updatedDate.toISOString();
+          }
+        }
+
+        if (entryAt && exitAt && new Date(exitAt).getTime() < new Date(entryAt).getTime()) {
+          const msg = 'Exit date/time cannot be earlier than entry date/time';
+          errors.push(msg);
+          fieldErrors.exit_at = msg;
+        }
+
+        if (!entryAt && exitAt) {
+          entryAt = exitAt;
+        }
+
+        if (
+          willAutoClose &&
+          exitPrice != null &&
+          resolvedBrokerCode &&
+          !fieldErrors.exchange &&
+          !fieldErrors.direction &&
+          !fieldErrors.entry_price &&
+          !fieldErrors.quantity &&
+          Number.isFinite(entryPrice) &&
+          entryPrice > 0 &&
+          Number.isInteger(quantity) &&
+          quantity > 0
+        ) {
+          const metrics = computeIntradayAutoCloseMetrics({
+            brokerCode: resolvedBrokerCode,
+            exchange,
+            direction,
+            entryPrice,
+            exitPrice,
+            quantity,
+            feeRates: feeRatesByKey?.[makeIntradayFeeRateKey(resolvedBrokerCode, exchange)],
+          });
+          estimatedGrossPnl = metrics.grossPnl;
+          estimatedTotalCharges = metrics.totalCharges;
+          estimatedNetPnl = metrics.netPnl;
+          chargesBreakdown = metrics.chargesBreakdown;
+        }
+      } else {
+        // Non-intraday trades (SWING / DELIVERY) must remain OPEN on import.
+        autoCloseSkippedReason = `Auto-close on import applies to INTRADAY trades only. This ${tradeType} trade will be imported as OPEN.`;
+      }
+    }
+
     // 11. Strategy & Notes
     const strategy =
       typeof raw.strategy === 'string' && raw.strategy.trim()
@@ -742,6 +926,15 @@ export function validateTradesPayload({
       targetPrice,
       strategy,
       notes,
+      entryAt,
+      exitPrice,
+      exitAt,
+      willAutoClose,
+      autoCloseSkippedReason,
+      estimatedGrossPnl,
+      estimatedTotalCharges,
+      estimatedNetPnl,
+      chargesBreakdown,
       portfolioOwnerId: resolvedPerson?.id,
       portfolioOwnerLabel: resolvedPerson?.display_name,
       brokerId: resolvedBroker?.id,
@@ -759,12 +952,18 @@ export function validateTradesPayload({
       milestone1_target: geminiMilestones?.milestone1?.targetPrice ?? null,
       milestone1_status: geminiMilestones?.milestone1?.status ?? null,
       milestone1_trailing_sl: geminiMilestones?.milestone1?.trailingStopLoss ?? null,
+      milestone1_trailing_sl_trigger: geminiMilestones?.milestone1?.trailingStopLossTrigger ?? null,
+      milestone1_trailing_sl_limit: geminiMilestones?.milestone1?.trailingStopLossLimit ?? null,
       milestone2_target: geminiMilestones?.milestone2?.targetPrice ?? null,
       milestone2_status: geminiMilestones?.milestone2?.status ?? null,
       milestone2_trailing_sl: geminiMilestones?.milestone2?.trailingStopLoss ?? null,
+      milestone2_trailing_sl_trigger: geminiMilestones?.milestone2?.trailingStopLossTrigger ?? null,
+      milestone2_trailing_sl_limit: geminiMilestones?.milestone2?.trailingStopLossLimit ?? null,
       milestone3_target: geminiMilestones?.milestone3?.targetPrice ?? null,
       milestone3_status: geminiMilestones?.milestone3?.status ?? null,
       milestone3_trailing_sl: geminiMilestones?.milestone3?.trailingStopLoss ?? null,
+      milestone3_trailing_sl_trigger: geminiMilestones?.milestone3?.trailingStopLossTrigger ?? null,
+      milestone3_trailing_sl_limit: geminiMilestones?.milestone3?.trailingStopLossLimit ?? null,
       current_trailing_sl: geminiMilestones?.currentTrailingStopLoss ?? null,
       last_reached_milestone: geminiMilestones?.lastReachedMilestone ?? null,
       milestones_updated_at: geminiMilestones?.timestamp ?? null,
@@ -805,7 +1004,14 @@ export async function executeTradeImport({
   importedCount: number;
   tradeIds: string[];
   summary: {
-    successful: { index: number; symbol: string; id: string }[];
+    successful: {
+      index: number;
+      symbol: string;
+      id: string;
+      status?: 'OPEN' | 'CLOSED';
+      exitPrice?: number | null;
+      netPnl?: number | null;
+    }[];
     rejected: { index: number; symbol: string; error: string }[];
   };
   error?: string;
@@ -822,26 +1028,34 @@ export async function executeTradeImport({
     };
   }
 
-  // The deployed batch RPC predates milestone columns. Route imports that
-  // carry milestone updates (or target an existing trade) through the direct
-  // writer so those values are persisted instead of being dropped by the RPC.
+  // The deployed batch RPC predates milestone columns and hardcodes status = 'OPEN'.
+  // Route imports that carry milestone updates, target an existing trade, or
+  // auto-close an intraday trade through the direct writer.
   const hasMilestoneData = (item: ValidatedTradeItem) =>
     item.milestone1_target != null ||
     item.milestone1_trailing_sl != null ||
+    item.milestone1_trailing_sl_trigger != null ||
+    item.milestone1_trailing_sl_limit != null ||
     item.milestone2_target != null ||
     item.milestone2_trailing_sl != null ||
+    item.milestone2_trailing_sl_trigger != null ||
+    item.milestone2_trailing_sl_limit != null ||
     item.milestone3_target != null ||
     item.milestone3_trailing_sl != null ||
+    item.milestone3_trailing_sl_trigger != null ||
+    item.milestone3_trailing_sl_limit != null ||
     item.current_trailing_sl != null;
   const targetsExistingTrade = (item: ValidatedTradeItem) => {
     const rawInput = item.raw_gemini_input as Record<string, unknown> | undefined;
     const tradeId = rawInput?.trade_id || rawInput?.tradeId || rawInput?.id;
     return typeof tradeId === 'string' && UUID_REGEX.test(tradeId);
   };
+  const hasAutoClose = (item: ValidatedTradeItem) =>
+    Boolean(item.willAutoClose && item.tradeType === 'INTRADAY' && item.exitPrice != null);
 
   // Attempt atomic PostgreSQL RPC procedure first (Migration 005) for simple
-  // imports. It does not yet accept milestone fields or trade updates.
-  if (!validList.some((item) => hasMilestoneData(item) || targetsExistingTrade(item))) {
+  // open imports. It does not accept milestone fields, updates, or CLOSED status.
+  if (!validList.some((item) => hasMilestoneData(item) || targetsExistingTrade(item) || hasAutoClose(item))) {
     try {
       const payloadForRpc = validList.map((t) => ({
         portfolio_owner_id: t.portfolioOwnerId,
@@ -903,12 +1117,42 @@ export async function executeTradeImport({
 
   // Fallback: Direct insert with compensating rollback on failure
   const insertedTradeIds: string[] = [];
-  const successful: { index: number; symbol: string; id: string }[] = [];
+  const successful: {
+    index: number;
+    symbol: string;
+    id: string;
+    status?: 'OPEN' | 'CLOSED';
+    exitPrice?: number | null;
+    netPnl?: number | null;
+  }[] = [];
   const rejected: { index: number; symbol: string; error: string }[] = [];
 
   try {
     for (const item of validList) {
       const now = new Date().toISOString();
+      const shouldAutoClose = hasAutoClose(item);
+      const effectiveExitAt = shouldAutoClose ? item.exitAt ?? item.entryAt ?? now : null;
+      const effectiveEntryAt = item.entryAt ?? effectiveExitAt ?? now;
+      const closeMetrics =
+        shouldAutoClose && item.exitPrice != null
+          ? item.estimatedGrossPnl != null &&
+            item.estimatedTotalCharges != null &&
+            item.estimatedNetPnl != null
+            ? {
+                grossPnl: item.estimatedGrossPnl,
+                totalCharges: item.estimatedTotalCharges,
+                netPnl: item.estimatedNetPnl,
+                chargesBreakdown: item.chargesBreakdown ?? null,
+              }
+            : computeIntradayAutoCloseMetrics({
+                brokerCode: item.brokerCode ?? 'KITE',
+                exchange: item.exchange,
+                direction: item.direction,
+                entryPrice: item.entryPrice,
+                exitPrice: item.exitPrice,
+                quantity: item.quantity,
+              })
+          : null;
 
       // Check if this payload is targeting an existing trade (by explicit trade_id)
       const rawInput = item.raw_gemini_input as Record<string, unknown> | undefined;
@@ -930,17 +1174,35 @@ export async function executeTradeImport({
             updated_at: now,
           };
 
+          if (shouldAutoClose && item.exitPrice != null && closeMetrics) {
+            Object.assign(updatePayload, {
+              exit_price: item.exitPrice,
+              exit_at: effectiveExitAt,
+              status: 'CLOSED',
+              gross_pnl: closeMetrics.grossPnl,
+              total_charges: closeMetrics.totalCharges,
+              net_pnl: closeMetrics.netPnl,
+              charges_breakdown: closeMetrics.chargesBreakdown,
+            });
+          }
+
           if (hasMilestoneData(item)) {
             Object.assign(updatePayload, {
               milestone1_target: item.milestone1_target ?? null,
               milestone1_status: item.milestone1_status ?? null,
               milestone1_trailing_sl: item.milestone1_trailing_sl ?? null,
+              milestone1_trailing_sl_trigger: item.milestone1_trailing_sl_trigger ?? null,
+              milestone1_trailing_sl_limit: item.milestone1_trailing_sl_limit ?? null,
               milestone2_target: item.milestone2_target ?? null,
               milestone2_status: item.milestone2_status ?? null,
               milestone2_trailing_sl: item.milestone2_trailing_sl ?? null,
+              milestone2_trailing_sl_trigger: item.milestone2_trailing_sl_trigger ?? null,
+              milestone2_trailing_sl_limit: item.milestone2_trailing_sl_limit ?? null,
               milestone3_target: item.milestone3_target ?? null,
               milestone3_status: item.milestone3_status ?? null,
               milestone3_trailing_sl: item.milestone3_trailing_sl ?? null,
+              milestone3_trailing_sl_trigger: item.milestone3_trailing_sl_trigger ?? null,
+              milestone3_trailing_sl_limit: item.milestone3_trailing_sl_limit ?? null,
               current_trailing_sl: item.current_trailing_sl ?? null,
               last_reached_milestone: item.last_reached_milestone ?? null,
               milestones_updated_at: item.milestones_updated_at ?? now,
@@ -960,34 +1222,67 @@ export async function executeTradeImport({
             });
           }
 
-          await supabase
+          let { error: updateErr } = await supabase
             .from('trades')
             .update(updatePayload as any)
             .eq('id', existingTrade.id);
 
+          if (updateErr && isMissingMilestoneColumnError(updateErr)) {
+            const fallbackUpdate = stripMilestoneTriggerLimitColumns(updatePayload);
+            ({ error: updateErr } = await supabase
+              .from('trades')
+              .update(fallbackUpdate as any)
+              .eq('id', existingTrade.id));
+          }
+
+          if (updateErr) {
+            throw new Error(`Failed to update trade ${item.symbol}: ${updateErr.message}`);
+          }
+
           insertedTradeIds.push(existingTrade.id);
-          successful.push({ index: item.index, symbol: item.symbol, id: existingTrade.id });
+          successful.push({
+            index: item.index,
+            symbol: item.symbol,
+            id: existingTrade.id,
+            status: shouldAutoClose ? 'CLOSED' : 'OPEN',
+            exitPrice: shouldAutoClose ? item.exitPrice ?? null : null,
+            netPnl: shouldAutoClose ? closeMetrics?.netPnl ?? null : null,
+          });
 
           if (hasMilestoneData(item)) {
             try {
-              await (supabase as any).from('trade_milestone_history').insert({
+              const historyPayload = {
                 trade_id: existingTrade.id,
                 milestone1_target: item.milestone1_target ?? null,
                 milestone1_status: item.milestone1_status ?? 'PENDING',
                 milestone1_trailing_sl: item.milestone1_trailing_sl ?? null,
+                milestone1_trailing_sl_trigger: item.milestone1_trailing_sl_trigger ?? null,
+                milestone1_trailing_sl_limit: item.milestone1_trailing_sl_limit ?? null,
                 milestone2_target: item.milestone2_target ?? null,
                 milestone2_status: item.milestone2_status ?? 'PENDING',
                 milestone2_trailing_sl: item.milestone2_trailing_sl ?? null,
+                milestone2_trailing_sl_trigger: item.milestone2_trailing_sl_trigger ?? null,
+                milestone2_trailing_sl_limit: item.milestone2_trailing_sl_limit ?? null,
                 milestone3_target: item.milestone3_target ?? null,
                 milestone3_status: item.milestone3_status ?? 'PENDING',
                 milestone3_trailing_sl: item.milestone3_trailing_sl ?? null,
+                milestone3_trailing_sl_trigger: item.milestone3_trailing_sl_trigger ?? null,
+                milestone3_trailing_sl_limit: item.milestone3_trailing_sl_limit ?? null,
                 current_trailing_sl: item.current_trailing_sl ?? null,
                 last_reached_milestone: item.last_reached_milestone ?? null,
                 notes: item.notes ?? null,
                 raw_gemini_input: item.raw_gemini_input ?? null,
                 created_by: userId,
                 created_at: item.milestones_updated_at ?? now,
-              });
+              };
+              const { error: mErr } = await (supabase as any)
+                .from('trade_milestone_history')
+                .insert(historyPayload);
+              if (mErr && isMissingMilestoneColumnError(mErr)) {
+                await (supabase as any)
+                  .from('trade_milestone_history')
+                  .insert(stripMilestoneTriggerLimitColumns(historyPayload));
+              }
             } catch (mErr) {
               console.warn('Could not record milestone history on trade update:', mErr);
             }
@@ -997,56 +1292,72 @@ export async function executeTradeImport({
         }
       }
 
-      const { data: trade, error: insertError } = await supabase
+      const tradeInsertPayload: Record<string, unknown> = {
+        household_id: householdId,
+        portfolio_owner_id: item.portfolioOwnerId!,
+        broker_id: item.brokerId!,
+        symbol: item.symbol,
+        exchange: item.exchange,
+        trade_type: item.dbTradeType,
+        direction: item.direction,
+        quantity: item.quantity,
+        entry_price: item.entryPrice,
+        exit_price: shouldAutoClose ? item.exitPrice ?? null : null,
+        entry_at: effectiveEntryAt,
+        exit_at: shouldAutoClose ? effectiveExitAt : null,
+        gross_pnl: shouldAutoClose ? closeMetrics?.grossPnl ?? null : null,
+        total_charges: shouldAutoClose ? closeMetrics?.totalCharges ?? 0 : 0,
+        net_pnl: shouldAutoClose ? closeMetrics?.netPnl ?? null : null,
+        charges_breakdown: shouldAutoClose ? closeMetrics?.chargesBreakdown ?? null : null,
+        status: shouldAutoClose ? 'CLOSED' : 'OPEN',
+        notes: item.notes ?? null,
+        initial_stop_loss: item.initialStopLoss,
+        initial_risk_per_share: item.riskPerShare ?? null,
+        initial_risk_rupees: item.riskRupees ?? null,
+        initial_risk_pct: item.riskPct ?? null,
+        planned_target: item.targetPrice ?? null,
+        planned_rr: item.plannedRR ?? null,
+        r1_price: item.r1Price ?? null,
+        r2_price: item.r2Price ?? null,
+        r3_price: item.r3Price ?? null,
+        strategy_name: item.strategy ?? (item.tradeType === 'SWING' ? 'SWING' : null),
+        current_stop_loss: item.current_trailing_sl ?? item.initialStopLoss,
+        milestone1_target: item.milestone1_target ?? null,
+        milestone1_status: item.milestone1_status ?? null,
+        milestone1_trailing_sl: item.milestone1_trailing_sl ?? null,
+        milestone1_trailing_sl_trigger: item.milestone1_trailing_sl_trigger ?? null,
+        milestone1_trailing_sl_limit: item.milestone1_trailing_sl_limit ?? null,
+        milestone2_target: item.milestone2_target ?? null,
+        milestone2_status: item.milestone2_status ?? null,
+        milestone2_trailing_sl: item.milestone2_trailing_sl ?? null,
+        milestone2_trailing_sl_trigger: item.milestone2_trailing_sl_trigger ?? null,
+        milestone2_trailing_sl_limit: item.milestone2_trailing_sl_limit ?? null,
+        milestone3_target: item.milestone3_target ?? null,
+        milestone3_status: item.milestone3_status ?? null,
+        milestone3_trailing_sl: item.milestone3_trailing_sl ?? null,
+        milestone3_trailing_sl_trigger: item.milestone3_trailing_sl_trigger ?? null,
+        milestone3_trailing_sl_limit: item.milestone3_trailing_sl_limit ?? null,
+        current_trailing_sl: item.current_trailing_sl ?? null,
+        last_reached_milestone: item.last_reached_milestone ?? null,
+        milestones_updated_at: item.milestones_updated_at ?? null,
+        created_by: userId,
+        created_at: now,
+        updated_at: now,
+      };
+
+      let { data: trade, error: insertError } = await supabase
         .from('trades')
-        .insert({
-          household_id: householdId,
-          portfolio_owner_id: item.portfolioOwnerId!,
-          broker_id: item.brokerId!,
-          symbol: item.symbol,
-          exchange: item.exchange,
-          trade_type: item.dbTradeType,
-          direction: item.direction,
-          quantity: item.quantity,
-          entry_price: item.entryPrice,
-          exit_price: null,
-          entry_at: now,
-          exit_at: null,
-          gross_pnl: null,
-          total_charges: 0,
-          net_pnl: null,
-          charges_breakdown: null,
-          status: 'OPEN',
-          notes: item.notes ?? null,
-          initial_stop_loss: item.initialStopLoss,
-          initial_risk_per_share: item.riskPerShare ?? null,
-          initial_risk_rupees: item.riskRupees ?? null,
-          initial_risk_pct: item.riskPct ?? null,
-          planned_target: item.targetPrice ?? null,
-          planned_rr: item.plannedRR ?? null,
-          r1_price: item.r1Price ?? null,
-          r2_price: item.r2Price ?? null,
-          r3_price: item.r3Price ?? null,
-          strategy_name: item.strategy ?? (item.tradeType === 'SWING' ? 'SWING' : null),
-          current_stop_loss: item.current_trailing_sl ?? item.initialStopLoss,
-          milestone1_target: item.milestone1_target ?? null,
-          milestone1_status: item.milestone1_status ?? null,
-          milestone1_trailing_sl: item.milestone1_trailing_sl ?? null,
-          milestone2_target: item.milestone2_target ?? null,
-          milestone2_status: item.milestone2_status ?? null,
-          milestone2_trailing_sl: item.milestone2_trailing_sl ?? null,
-          milestone3_target: item.milestone3_target ?? null,
-          milestone3_status: item.milestone3_status ?? null,
-          milestone3_trailing_sl: item.milestone3_trailing_sl ?? null,
-          current_trailing_sl: item.current_trailing_sl ?? null,
-          last_reached_milestone: item.last_reached_milestone ?? null,
-          milestones_updated_at: item.milestones_updated_at ?? null,
-          created_by: userId,
-          created_at: now,
-          updated_at: now,
-        })
+        .insert(tradeInsertPayload as any)
         .select('id')
         .single();
+
+      if (insertError && isMissingMilestoneColumnError(insertError)) {
+        ({ data: trade, error: insertError } = await supabase
+          .from('trades')
+          .insert(stripMilestoneTriggerLimitColumns(tradeInsertPayload) as any)
+          .select('id')
+          .single());
+      }
 
       if (insertError || !trade) {
         throw new Error(
@@ -1094,31 +1405,40 @@ export async function executeTradeImport({
       }
 
       // If milestones were imported, insert into trade_milestone_history
-      if (
-        item.milestone1_target != null ||
-        item.milestone2_target != null ||
-        item.milestone3_target != null ||
-        item.current_trailing_sl != null
-      ) {
+      if (hasMilestoneData(item)) {
         try {
-          await (supabase as any).from('trade_milestone_history').insert({
+          const historyPayload = {
             trade_id: trade.id,
             milestone1_target: item.milestone1_target ?? null,
             milestone1_status: item.milestone1_status ?? 'PENDING',
             milestone1_trailing_sl: item.milestone1_trailing_sl ?? null,
+            milestone1_trailing_sl_trigger: item.milestone1_trailing_sl_trigger ?? null,
+            milestone1_trailing_sl_limit: item.milestone1_trailing_sl_limit ?? null,
             milestone2_target: item.milestone2_target ?? null,
             milestone2_status: item.milestone2_status ?? 'PENDING',
             milestone2_trailing_sl: item.milestone2_trailing_sl ?? null,
+            milestone2_trailing_sl_trigger: item.milestone2_trailing_sl_trigger ?? null,
+            milestone2_trailing_sl_limit: item.milestone2_trailing_sl_limit ?? null,
             milestone3_target: item.milestone3_target ?? null,
             milestone3_status: item.milestone3_status ?? 'PENDING',
             milestone3_trailing_sl: item.milestone3_trailing_sl ?? null,
+            milestone3_trailing_sl_trigger: item.milestone3_trailing_sl_trigger ?? null,
+            milestone3_trailing_sl_limit: item.milestone3_trailing_sl_limit ?? null,
             current_trailing_sl: item.current_trailing_sl ?? null,
             last_reached_milestone: item.last_reached_milestone ?? null,
             notes: item.notes ?? null,
             raw_gemini_input: item.raw_gemini_input ?? null,
             created_by: userId,
             created_at: item.milestones_updated_at ?? now,
-          });
+          };
+          const { error: mErr } = await (supabase as any)
+            .from('trade_milestone_history')
+            .insert(historyPayload);
+          if (mErr && isMissingMilestoneColumnError(mErr)) {
+            await (supabase as any)
+              .from('trade_milestone_history')
+              .insert(stripMilestoneTriggerLimitColumns(historyPayload));
+          }
         } catch (mErr) {
           console.warn('Could not record trade_milestone_history on trade import:', mErr);
         }
@@ -1128,6 +1448,9 @@ export async function executeTradeImport({
         index: item.index,
         symbol: item.symbol,
         id: trade.id,
+        status: shouldAutoClose ? 'CLOSED' : 'OPEN',
+        exitPrice: shouldAutoClose ? item.exitPrice ?? null : null,
+        netPnl: shouldAutoClose ? closeMetrics?.netPnl ?? null : null,
       });
     }
 

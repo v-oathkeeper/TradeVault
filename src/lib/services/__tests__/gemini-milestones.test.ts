@@ -8,7 +8,12 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { parseAndValidateGeminiJson } from '@/lib/validation/gemini-schema';
+import {
+  parseAndValidateGeminiJson,
+  extractMilestoneTriggerLimitsFromRawInput,
+  isMissingMilestoneColumnError,
+  stripMilestoneTriggerLimitColumns,
+} from '@/lib/validation/gemini-schema';
 
 describe('Gemini Milestone JSON Parser & Normalizer', () => {
   it('parses array-based milestone JSON correctly', () => {
@@ -257,5 +262,196 @@ describe('Gemini Milestone JSON Parser & Normalizer', () => {
     expect(data.milestone2.trailingStopLoss).toBe(254.1);
     expect(data.milestone3.targetPrice).toBe(266.4);
     expect(data.milestone3.trailingStopLoss).toBe(258.85);
+  });
+
+  it('parses per-milestone SL trigger and limit prices plus intraday exit fields', () => {
+    const payload = {
+      schema_version: '1.0',
+      source: 'gemini_trading_skill',
+      updated_at: '2026-12-21T15:04:32+05:30',
+      portfolio_owner: 'me',
+      broker: 'SHOONYA',
+      exchange: 'NSE',
+      symbol: 'PFC',
+      trade_type: 'INTRADAY',
+      direction: 'SHORT',
+      entry_price: 309.4,
+      initial_stop_loss: 312.6,
+      exit_price: 308.05,
+      exit_at: '2026-12-21T15:04:32+05:30',
+      quantity: 115,
+      milestones: {
+        milestone_1: {
+          target_price: 306.2,
+          status: 'PENDING',
+          trailing_stop_loss: 309.05,
+          trailing_stop_loss_trigger: 309.05,
+          trailing_stop_loss_limit: 309.4,
+        },
+        milestone_2: {
+          target_price: 304.6,
+          status: 'PENDING',
+          trailing_stop_loss_trigger: 306.2,
+          trailing_stop_loss_limit: 306.55,
+        },
+        milestone_3: {
+          target_price: 303.0,
+          status: 'PENDING',
+          trailing_stop_loss: { trigger_price: 304.6, limit_price: 304.95 },
+        },
+      },
+      last_reached_milestone: null,
+      current_trailing_stop_loss: null,
+    };
+
+    const result = parseAndValidateGeminiJson(payload);
+    expect(result.success).toBe(true);
+    const data = result.data!;
+
+    expect(data.exitPrice).toBe(308.05);
+    expect(data.exitAt).toBe('2026-12-21T15:04:32+05:30');
+    expect(data.tradeDetails?.exitPrice).toBe(308.05);
+
+    expect(data.milestone1.trailingStopLoss).toBe(309.05);
+    expect(data.milestone1.trailingStopLossTrigger).toBe(309.05);
+    expect(data.milestone1.trailingStopLossLimit).toBe(309.4);
+
+    // When only trigger/limit are sent, legacy trailingStopLoss mirrors trigger
+    expect(data.milestone2.trailingStopLoss).toBe(306.2);
+    expect(data.milestone2.trailingStopLossTrigger).toBe(306.2);
+    expect(data.milestone2.trailingStopLossLimit).toBe(306.55);
+
+    // Nested { trigger_price, limit_price } object format
+    expect(data.milestone3.trailingStopLoss).toBe(304.6);
+    expect(data.milestone3.trailingStopLossTrigger).toBe(304.6);
+    expect(data.milestone3.trailingStopLossLimit).toBe(304.95);
+  });
+
+  it('keeps limit null when only legacy trailing_stop_loss is supplied and supports flat/array trigger & limit', () => {
+    const legacy = parseAndValidateGeminiJson({
+      milestones: {
+        milestone_1: { target_price: 100, status: 'PENDING', trailing_stop_loss: 95 },
+      },
+    });
+    expect(legacy.success).toBe(true);
+    expect(legacy.data!.milestone1.trailingStopLossTrigger).toBe(95);
+    expect(legacy.data!.milestone1.trailingStopLossLimit).toBeNull();
+
+    const flat = parseAndValidateGeminiJson({
+      m1_target: 110,
+      m1_trailing_sl_trigger: 102,
+      m1_trailing_sl_limit: 101.5,
+      m2_target: 120,
+      m2_sl_trigger: 110,
+      m2_sl_limit: 109.5,
+    });
+    expect(flat.success).toBe(true);
+    expect(flat.data!.milestone1.trailingStopLossTrigger).toBe(102);
+    expect(flat.data!.milestone1.trailingStopLossLimit).toBe(101.5);
+    expect(flat.data!.milestone2.trailingStopLossTrigger).toBe(110);
+    expect(flat.data!.milestone2.trailingStopLossLimit).toBe(109.5);
+
+    const arr = parseAndValidateGeminiJson({
+      milestones: [
+        { target_price: 200, trailing_stop_loss_trigger: 190, trailing_stop_loss_limit: 189 },
+      ],
+    });
+    expect(arr.success).toBe(true);
+    expect(arr.data!.milestone1.trailingStopLossTrigger).toBe(190);
+    expect(arr.data!.milestone1.trailingStopLossLimit).toBe(189);
+  });
+
+  it('rejects non-positive trigger/limit/exit_price and invalid exit_at dates', () => {
+    expect(
+      parseAndValidateGeminiJson({
+        milestones: {
+          milestone_1: {
+            target_price: 100,
+            trailing_stop_loss_trigger: -5,
+          },
+        },
+      }).error
+    ).toMatch(/positive number/i);
+
+    expect(
+      parseAndValidateGeminiJson({
+        milestones: {
+          milestone_1: {
+            target_price: 100,
+            trailing_stop_loss_limit: 0,
+          },
+        },
+      }).error
+    ).toMatch(/positive number/i);
+
+    expect(
+      parseAndValidateGeminiJson({
+        exit_price: 0,
+        milestones: { milestone_1: { target_price: 100 } },
+      }).error
+    ).toMatch(/exit_price/i);
+
+    expect(
+      parseAndValidateGeminiJson({
+        exit_at: 'not-a-date',
+        milestones: { milestone_1: { target_price: 100 } },
+      }).error
+    ).toMatch(/exit_at/i);
+  });
+
+  it('extracts trigger/limit from raw_gemini_input object or JSON string and detects missing Migration 009 columns', () => {
+    const rawObj = {
+      milestones: {
+        milestone_1: { target_price: 306.2, trailing_stop_loss_trigger: 309.05, trailing_stop_loss_limit: 309.4 },
+        milestone_2: { target_price: 304.6, trailing_stop_loss_trigger: 306.2, trailing_stop_loss_limit: 306.55 },
+        milestone_3: { target_price: 303.0, trailing_stop_loss_trigger: 304.6, trailing_stop_loss_limit: 304.95 },
+      },
+    };
+    expect(extractMilestoneTriggerLimitsFromRawInput(rawObj)).toEqual({
+      milestone1_trailing_sl_trigger: 309.05,
+      milestone1_trailing_sl_limit: 309.4,
+      milestone2_trailing_sl_trigger: 306.2,
+      milestone2_trailing_sl_limit: 306.55,
+      milestone3_trailing_sl_trigger: 304.6,
+      milestone3_trailing_sl_limit: 304.95,
+    });
+    expect(extractMilestoneTriggerLimitsFromRawInput(JSON.stringify(rawObj))).toEqual({
+      milestone1_trailing_sl_trigger: 309.05,
+      milestone1_trailing_sl_limit: 309.4,
+      milestone2_trailing_sl_trigger: 306.2,
+      milestone2_trailing_sl_limit: 306.55,
+      milestone3_trailing_sl_trigger: 304.6,
+      milestone3_trailing_sl_limit: 304.95,
+    });
+
+    expect(
+      isMissingMilestoneColumnError({
+        code: 'PGRST204',
+        message: "Could not find the 'milestone1_trailing_sl_trigger' column of 'trades' in the schema cache",
+      })
+    ).toBe(true);
+    expect(
+      isMissingMilestoneColumnError({
+        code: '42703',
+        message: 'column trades.milestone2_trailing_sl_limit does not exist',
+      })
+    ).toBe(true);
+    expect(
+      isMissingMilestoneColumnError({
+        code: '42703',
+        message: 'column trades.unrelated_column does not exist',
+      })
+    ).toBe(false);
+
+    const stripped = stripMilestoneTriggerLimitColumns({
+      symbol: 'PFC',
+      milestone1_trailing_sl: 309.05,
+      milestone1_trailing_sl_trigger: 309.05,
+      milestone1_trailing_sl_limit: 309.4,
+    });
+    expect(stripped).toEqual({
+      symbol: 'PFC',
+      milestone1_trailing_sl: 309.05,
+    });
   });
 });

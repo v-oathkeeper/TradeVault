@@ -15,6 +15,8 @@ export interface MilestoneItem {
   targetPrice: number | null;
   status: MilestoneStatus;
   trailingStopLoss: number | null;
+  trailingStopLossTrigger?: number | null;
+  trailingStopLossLimit?: number | null;
 }
 
 export interface TradeDetailsItem {
@@ -26,6 +28,9 @@ export interface TradeDetailsItem {
   direction: 'LONG' | 'SHORT';
   entryPrice: number | null;
   initialStopLoss: number | null;
+  exitPrice?: number | null;
+  exitAt?: string | null;
+  entryAt?: string | null;
   quantity: number | null;
   strategy?: string;
 }
@@ -40,6 +45,9 @@ export interface NormalizedGeminiMilestones {
   direction?: 'LONG' | 'SHORT';
   entryPrice?: number | null;
   initialStopLoss?: number | null;
+  exitPrice?: number | null;
+  exitAt?: string | null;
+  entryAt?: string | null;
   quantity?: number | null;
   strategy?: string;
   tradeDetails?: TradeDetailsItem;
@@ -51,6 +59,52 @@ export interface NormalizedGeminiMilestones {
   timestamp: string;
   notes?: string;
   rawJson?: Record<string, unknown>;
+}
+
+export const MILESTONE_SL_TRIGGER_LIMIT_COLUMNS = [
+  'milestone1_trailing_sl_trigger',
+  'milestone1_trailing_sl_limit',
+  'milestone2_trailing_sl_trigger',
+  'milestone2_trailing_sl_limit',
+  'milestone3_trailing_sl_trigger',
+  'milestone3_trailing_sl_limit',
+] as const;
+
+export interface MilestoneTriggerLimitFields {
+  milestone1_trailing_sl_trigger: number | null;
+  milestone1_trailing_sl_limit: number | null;
+  milestone2_trailing_sl_trigger: number | null;
+  milestone2_trailing_sl_limit: number | null;
+  milestone3_trailing_sl_trigger: number | null;
+  milestone3_trailing_sl_limit: number | null;
+}
+
+/** Detects PostgREST / PostgreSQL errors caused by Migration 009 columns not yet existing. */
+export function isMissingMilestoneColumnError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { code?: unknown; message?: unknown; details?: unknown };
+  const code = typeof err.code === 'string' ? err.code : '';
+  const text = `${typeof err.message === 'string' ? err.message : ''} ${typeof err.details === 'string' ? err.details : ''}`;
+  const mentionsTriggerLimitColumn = MILESTONE_SL_TRIGGER_LIMIT_COLUMNS.some((col) =>
+    text.includes(col)
+  );
+  if (!mentionsTriggerLimitColumn) return false;
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    /does not exist|could not find/i.test(text)
+  );
+}
+
+/** Returns a shallow copy without the Migration 009 trigger/limit columns. */
+export function stripMilestoneTriggerLimitColumns<T extends Record<string, unknown>>(
+  payload: T
+): Omit<T, (typeof MILESTONE_SL_TRIGGER_LIMIT_COLUMNS)[number]> {
+  const copy = { ...payload };
+  for (const col of MILESTONE_SL_TRIGGER_LIMIT_COLUMNS) {
+    delete copy[col];
+  }
+  return copy;
 }
 
 const statusEnum = z.enum(['PENDING', 'REACHED', 'MISSED', 'CANCELLED']);
@@ -67,7 +121,273 @@ function normalizeStatus(val: unknown): MilestoneStatus {
 function parseNum(val: unknown): number | null {
   if (val === null || val === undefined || val === '') return null;
   const num = Number(val);
-  return isNaN(num) ? null : num;
+  return Number.isFinite(num) ? num : null;
+}
+
+function firstPresent(obj: Record<string, unknown>, keys: readonly string[]): unknown {
+  for (const key of keys) {
+    if (obj[key] !== undefined && obj[key] !== null && obj[key] !== '') {
+      return obj[key];
+    }
+  }
+  return undefined;
+}
+
+function parsePositiveField(
+  rawVal: unknown,
+  label: string
+): { value: number | null; error?: string } {
+  if (rawVal === undefined || rawVal === null || rawVal === '') {
+    return { value: null };
+  }
+  const num = Number(rawVal);
+  if (!Number.isFinite(num) || num <= 0) {
+    return {
+      value: null,
+      error: `${label} must be a positive number (> 0), received "${String(rawVal)}"`,
+    };
+  }
+  return { value: num };
+}
+
+function parseOptionalIsoDate(
+  rawVal: unknown,
+  label: string
+): { value: string | null; error?: string } {
+  if (rawVal === undefined || rawVal === null || rawVal === '') {
+    return { value: null };
+  }
+  if (typeof rawVal !== 'string') {
+    return { value: null, error: `${label} must be a valid ISO date/time string` };
+  }
+  const trimmed = rawVal.trim();
+  if (!trimmed) return { value: null };
+  const parsed = new Date(trimmed);
+  if (isNaN(parsed.getTime())) {
+    return { value: null, error: `${label} must be a valid date/time, received "${trimmed}"` };
+  }
+  return { value: trimmed };
+}
+
+const SL_VALUE_KEYS = [
+  'trailing_stop_loss',
+  'trailingStopLoss',
+  'trailing_sl',
+  'trailing_stop',
+  'trail_sl',
+  'trail_stop',
+  'planned_trailing_stop_loss',
+  'planned_trailing_sl',
+  'stop_loss_target',
+  'sl',
+] as const;
+
+const SL_TRIGGER_KEYS = [
+  'trailing_stop_loss_trigger',
+  'trailingStopLossTrigger',
+  'trailing_sl_trigger',
+  'trailingSlTrigger',
+  'stop_loss_trigger',
+  'stopLossTrigger',
+  'sl_trigger',
+  'slTrigger',
+  'trigger_price',
+  'triggerPrice',
+] as const;
+
+const SL_LIMIT_KEYS = [
+  'trailing_stop_loss_limit',
+  'trailingStopLossLimit',
+  'trailing_sl_limit',
+  'trailingSlLimit',
+  'stop_loss_limit',
+  'stopLossLimit',
+  'sl_limit',
+  'slLimit',
+  'limit_price',
+  'limitPrice',
+] as const;
+
+function parseMilestoneObject(
+  rawMs: Record<string, unknown>,
+  index: 1 | 2 | 3
+): { item: MilestoneItem; error?: string } {
+  const slRaw = firstPresent(rawMs, SL_VALUE_KEYS);
+  let slObjTrigger: unknown;
+  let slObjLimit: unknown;
+  let slScalar: unknown;
+
+  if (slRaw && typeof slRaw === 'object' && !Array.isArray(slRaw)) {
+    const slObj = slRaw as Record<string, unknown>;
+    slObjTrigger = firstPresent(slObj, ['trigger_price', 'triggerPrice', 'trigger']);
+    slObjLimit = firstPresent(slObj, ['limit_price', 'limitPrice', 'limit']);
+  } else {
+    slScalar = slRaw;
+  }
+
+  const triggerRaw = firstPresent(rawMs, SL_TRIGGER_KEYS) ?? slObjTrigger;
+  const limitRaw = firstPresent(rawMs, SL_LIMIT_KEYS) ?? slObjLimit;
+
+  const parsedSl = parsePositiveField(slScalar, `Milestone ${index} trailing stop-loss`);
+  if (parsedSl.error) return { item: emptyMilestone(), error: parsedSl.error };
+
+  const parsedTrigger = parsePositiveField(triggerRaw, `Milestone ${index} trailing stop-loss trigger`);
+  if (parsedTrigger.error) return { item: emptyMilestone(), error: parsedTrigger.error };
+
+  const parsedLimit = parsePositiveField(limitRaw, `Milestone ${index} trailing stop-loss limit`);
+  if (parsedLimit.error) return { item: emptyMilestone(), error: parsedLimit.error };
+
+  const trailingStopLossTrigger = parsedTrigger.value ?? parsedSl.value ?? null;
+  const trailingStopLossLimit = parsedLimit.value ?? null;
+  const trailingStopLoss = parsedSl.value ?? trailingStopLossTrigger ?? null;
+
+  return {
+    item: {
+      targetPrice: parseNum(rawMs.target_price ?? rawMs.targetPrice ?? rawMs.target ?? rawMs.price),
+      status: normalizeStatus(rawMs.status),
+      trailingStopLoss,
+      trailingStopLossTrigger,
+      trailingStopLossLimit,
+    },
+  };
+}
+
+function emptyMilestone(): MilestoneItem {
+  return {
+    targetPrice: null,
+    status: 'PENDING',
+    trailingStopLoss: null,
+    trailingStopLossTrigger: null,
+    trailingStopLossLimit: null,
+  };
+}
+
+function parseMilestoneFlat(
+  raw: Record<string, unknown>,
+  index: 1 | 2 | 3
+): { item: MilestoneItem; error?: string } {
+  const n = index;
+  const targetPrice = parseNum(
+    firstPresent(raw, [
+      `milestone${n}_target_price`,
+      `milestone${n}_target`,
+      `milestone${n}TargetPrice`,
+      `milestone${n}Target`,
+      `milestone_${n}_target_price`,
+      `milestone_${n}_target`,
+      `milestone_${n}TargetPrice`,
+      `milestone_${n}Target`,
+      `m${n}TargetPrice`,
+      `m${n}Target`,
+      `m${n}_target`,
+    ])
+  );
+  const status = normalizeStatus(
+    firstPresent(raw, [
+      `milestone${n}_status`,
+      `milestone${n}Status`,
+      `milestone_${n}_status`,
+      `milestone_${n}Status`,
+      `m${n}_status`,
+      `m${n}Status`,
+    ])
+  );
+
+  const slRaw = firstPresent(raw, [
+    `milestone${n}_trailing_stop_loss`,
+    `milestone${n}_trailing_sl`,
+    `milestone${n}TrailingStopLoss`,
+    `milestone${n}TrailingSl`,
+    `milestone_${n}_trailing_stop_loss`,
+    `milestone_${n}_trailing_sl`,
+    `milestone_${n}TrailingStopLoss`,
+    `milestone_${n}TrailingSl`,
+    `m${n}TrailingStopLoss`,
+    `m${n}TrailingSl`,
+    `m${n}_trailing_sl`,
+  ]);
+  const triggerRaw = firstPresent(raw, [
+    `milestone${n}_trailing_stop_loss_trigger`,
+    `milestone${n}_trailing_sl_trigger`,
+    `milestone${n}TrailingStopLossTrigger`,
+    `milestone${n}TrailingSlTrigger`,
+    `milestone_${n}_trailing_stop_loss_trigger`,
+    `milestone_${n}_trailing_sl_trigger`,
+    `milestone_${n}TrailingStopLossTrigger`,
+    `milestone_${n}TrailingSlTrigger`,
+    `m${n}TrailingStopLossTrigger`,
+    `m${n}TrailingSlTrigger`,
+    `m${n}_trailing_sl_trigger`,
+    `m${n}_sl_trigger`,
+    `m${n}SlTrigger`,
+  ]);
+  const limitRaw = firstPresent(raw, [
+    `milestone${n}_trailing_stop_loss_limit`,
+    `milestone${n}_trailing_sl_limit`,
+    `milestone${n}TrailingStopLossLimit`,
+    `milestone${n}TrailingSlLimit`,
+    `milestone_${n}_trailing_stop_loss_limit`,
+    `milestone_${n}_trailing_sl_limit`,
+    `milestone_${n}TrailingStopLossLimit`,
+    `milestone_${n}TrailingSlLimit`,
+    `m${n}TrailingStopLossLimit`,
+    `m${n}TrailingSlLimit`,
+    `m${n}_trailing_sl_limit`,
+    `m${n}_sl_limit`,
+    `m${n}SlLimit`,
+  ]);
+
+  const parsedSl = parsePositiveField(slRaw, `Milestone ${n} trailing stop-loss`);
+  if (parsedSl.error) return { item: emptyMilestone(), error: parsedSl.error };
+
+  const parsedTrigger = parsePositiveField(triggerRaw, `Milestone ${n} trailing stop-loss trigger`);
+  if (parsedTrigger.error) return { item: emptyMilestone(), error: parsedTrigger.error };
+
+  const parsedLimit = parsePositiveField(limitRaw, `Milestone ${n} trailing stop-loss limit`);
+  if (parsedLimit.error) return { item: emptyMilestone(), error: parsedLimit.error };
+
+  const trailingStopLossTrigger = parsedTrigger.value ?? parsedSl.value ?? null;
+  const trailingStopLossLimit = parsedLimit.value ?? null;
+  const trailingStopLoss = parsedSl.value ?? trailingStopLossTrigger ?? null;
+
+  return {
+    item: {
+      targetPrice,
+      status,
+      trailingStopLoss,
+      trailingStopLossTrigger,
+      trailingStopLossLimit,
+    },
+  };
+}
+
+/**
+ * Extracts per-milestone SL trigger and limit prices from stored raw_gemini_input
+ * (handles both JSONB object and JSON-stringified payloads).
+ */
+export function extractMilestoneTriggerLimitsFromRawInput(
+  rawInput: unknown
+): MilestoneTriggerLimitFields {
+  const empty: MilestoneTriggerLimitFields = {
+    milestone1_trailing_sl_trigger: null,
+    milestone1_trailing_sl_limit: null,
+    milestone2_trailing_sl_trigger: null,
+    milestone2_trailing_sl_limit: null,
+    milestone3_trailing_sl_trigger: null,
+    milestone3_trailing_sl_limit: null,
+  };
+  if (!rawInput) return empty;
+  if (typeof rawInput !== 'string' && typeof rawInput !== 'object') return empty;
+  const parsed = parseAndValidateGeminiJson(rawInput as string | Record<string, unknown>);
+  if (!parsed.success || !parsed.data) return empty;
+  return {
+    milestone1_trailing_sl_trigger: parsed.data.milestone1.trailingStopLossTrigger ?? null,
+    milestone1_trailing_sl_limit: parsed.data.milestone1.trailingStopLossLimit ?? null,
+    milestone2_trailing_sl_trigger: parsed.data.milestone2.trailingStopLossTrigger ?? null,
+    milestone2_trailing_sl_limit: parsed.data.milestone2.trailingStopLossLimit ?? null,
+    milestone3_trailing_sl_trigger: parsed.data.milestone3.trailingStopLossTrigger ?? null,
+    milestone3_trailing_sl_limit: parsed.data.milestone3.trailingStopLossLimit ?? null,
+  };
 }
 
 /**
@@ -195,66 +515,27 @@ export function parseAndValidateGeminiJson(input: string | Record<string, unknow
       new Date().toISOString()) as string;
 
     // Normalize milestone 1, 2, 3
-    let m1: MilestoneItem = { targetPrice: null, status: 'PENDING', trailingStopLoss: null };
-    let m2: MilestoneItem = { targetPrice: null, status: 'PENDING', trailingStopLoss: null };
-    let m3: MilestoneItem = { targetPrice: null, status: 'PENDING', trailingStopLoss: null };
+    let m1: MilestoneItem = emptyMilestone();
+    let m2: MilestoneItem = emptyMilestone();
+    let m3: MilestoneItem = emptyMilestone();
 
     // Format 1: Array of milestones `milestones: [...]`
     if (Array.isArray(raw.milestones)) {
       const arr = raw.milestones;
-      if (arr[0]) {
-        m1 = {
-          targetPrice: parseNum(arr[0].target_price ?? arr[0].targetPrice ?? arr[0].target ?? arr[0].price),
-          status: normalizeStatus(arr[0].status),
-          trailingStopLoss: parseNum(
-            arr[0].trailing_stop_loss ??
-            arr[0].trailingStopLoss ??
-            arr[0].trailing_sl ??
-            arr[0].trailing_stop ??
-            arr[0].trail_sl ??
-            arr[0].trail_stop ??
-            arr[0].planned_trailing_stop_loss ??
-            arr[0].planned_trailing_sl ??
-            arr[0].stop_loss_target ??
-            arr[0].sl
-          ),
-        };
+      if (arr[0] && typeof arr[0] === 'object') {
+        const res = parseMilestoneObject(arr[0] as Record<string, unknown>, 1);
+        if (res.error) return { success: false, error: res.error };
+        m1 = res.item;
       }
-      if (arr[1]) {
-        m2 = {
-          targetPrice: parseNum(arr[1].target_price ?? arr[1].targetPrice ?? arr[1].target ?? arr[1].price),
-          status: normalizeStatus(arr[1].status),
-          trailingStopLoss: parseNum(
-            arr[1].trailing_stop_loss ??
-            arr[1].trailingStopLoss ??
-            arr[1].trailing_sl ??
-            arr[1].trailing_stop ??
-            arr[1].trail_sl ??
-            arr[1].trail_stop ??
-            arr[1].planned_trailing_stop_loss ??
-            arr[1].planned_trailing_sl ??
-            arr[1].stop_loss_target ??
-            arr[1].sl
-          ),
-        };
+      if (arr[1] && typeof arr[1] === 'object') {
+        const res = parseMilestoneObject(arr[1] as Record<string, unknown>, 2);
+        if (res.error) return { success: false, error: res.error };
+        m2 = res.item;
       }
-      if (arr[2]) {
-        m3 = {
-          targetPrice: parseNum(arr[2].target_price ?? arr[2].targetPrice ?? arr[2].target ?? arr[2].price),
-          status: normalizeStatus(arr[2].status),
-          trailingStopLoss: parseNum(
-            arr[2].trailing_stop_loss ??
-            arr[2].trailingStopLoss ??
-            arr[2].trailing_sl ??
-            arr[2].trailing_stop ??
-            arr[2].trail_sl ??
-            arr[2].trail_stop ??
-            arr[2].planned_trailing_stop_loss ??
-            arr[2].planned_trailing_sl ??
-            arr[2].stop_loss_target ??
-            arr[2].sl
-          ),
-        };
+      if (arr[2] && typeof arr[2] === 'object') {
+        const res = parseMilestoneObject(arr[2] as Record<string, unknown>, 3);
+        if (res.error) return { success: false, error: res.error };
+        m3 = res.item;
       }
     } else {
       // Format 2: Nested object under `milestones` key: { milestones: { milestone_1: {...}, ... } }
@@ -265,7 +546,7 @@ export function parseAndValidateGeminiJson(input: string | Record<string, unknow
 
       if (raw.milestones && typeof raw.milestones === 'object' && !Array.isArray(raw.milestones)) {
         // Nested format (actual Gemini skill output):
-        // { milestones: { milestone_1: { target_price, status, trailing_stop_loss }, ... } }
+        // { milestones: { milestone_1: { target_price, status, trailing_stop_loss, trailing_stop_loss_trigger, trailing_stop_loss_limit }, ... } }
         const ms = raw.milestones as Record<string, unknown>;
         rawM1 = (ms.milestone_1 || ms['milestone-1'] || ms.m1 || ms.milestone1) as Record<string, unknown> | undefined;
         rawM2 = (ms.milestone_2 || ms['milestone-2'] || ms.m2 || ms.milestone2) as Record<string, unknown> | undefined;
@@ -277,159 +558,23 @@ export function parseAndValidateGeminiJson(input: string | Record<string, unknow
         rawM3 = (raw.milestone3 || raw.milestone_3 || raw.m3) as Record<string, unknown> | undefined;
       }
 
-      if (rawM1 && typeof rawM1 === 'object') {
-        m1 = {
-          targetPrice: parseNum(rawM1.target_price ?? rawM1.targetPrice ?? rawM1.target ?? rawM1.price),
-          status: normalizeStatus(rawM1.status),
-          trailingStopLoss: parseNum(
-            rawM1.trailing_stop_loss ??
-            rawM1.trailingStopLoss ??
-            rawM1.trailing_sl ??
-            rawM1.trailing_stop ??
-            rawM1.trail_sl ??
-            rawM1.trail_stop ??
-            rawM1.planned_trailing_stop_loss ??
-            rawM1.planned_trailing_sl ??
-            rawM1.stop_loss_target ??
-            rawM1.sl
-          ),
-        };
-      } else {
-        // Flat keys: `milestone1_target_price` / `milestone1_target`
-        m1 = {
-          targetPrice: parseNum(
-            raw.milestone1_target_price ??
-            raw.milestone1_target ??
-            raw.milestone1TargetPrice ??
-            raw.milestone1Target ??
-            raw.milestone_1_target_price ??
-            raw.milestone_1_target ??
-            raw.milestone_1TargetPrice ??
-            raw.milestone_1Target ??
-            raw.m1TargetPrice ??
-            raw.m1Target ??
-            raw.m1_target
-          ),
-          status: normalizeStatus(
-            raw.milestone1_status ?? raw.milestone1Status ?? raw.milestone_1Status ?? raw.m1_status ?? raw.m1Status
-          ),
-          trailingStopLoss: parseNum(
-            raw.milestone1_trailing_stop_loss ??
-            raw.milestone1_trailing_sl ??
-            raw.milestone1TrailingStopLoss ??
-            raw.milestone1TrailingSl ??
-            raw.milestone_1_trailing_stop_loss ??
-            raw.milestone_1TrailingStopLoss ??
-            raw.milestone_1TrailingSl ??
-            raw.m1TrailingStopLoss ??
-            raw.m1TrailingSl ??
-            raw.m1_trailing_sl ??
-            raw.milestone_1_trailing_sl
-          ),
-        };
-      }
+      const r1 = rawM1 && typeof rawM1 === 'object'
+        ? parseMilestoneObject(rawM1, 1)
+        : parseMilestoneFlat(raw, 1);
+      if (r1.error) return { success: false, error: r1.error };
+      m1 = r1.item;
 
-      if (rawM2 && typeof rawM2 === 'object') {
-        m2 = {
-          targetPrice: parseNum(rawM2.target_price ?? rawM2.targetPrice ?? rawM2.target ?? rawM2.price),
-          status: normalizeStatus(rawM2.status),
-          trailingStopLoss: parseNum(
-            rawM2.trailing_stop_loss ??
-            rawM2.trailingStopLoss ??
-            rawM2.trailing_sl ??
-            rawM2.trailing_stop ??
-            rawM2.trail_sl ??
-            rawM2.trail_stop ??
-            rawM2.planned_trailing_stop_loss ??
-            rawM2.planned_trailing_sl ??
-            rawM2.stop_loss_target ??
-            rawM2.sl
-          ),
-        };
-      } else {
-        m2 = {
-          targetPrice: parseNum(
-            raw.milestone2_target_price ??
-            raw.milestone2_target ??
-            raw.milestone2TargetPrice ??
-            raw.milestone2Target ??
-            raw.milestone_2_target_price ??
-            raw.milestone_2_target ??
-            raw.milestone_2TargetPrice ??
-            raw.milestone_2Target ??
-            raw.m2TargetPrice ??
-            raw.m2Target ??
-            raw.m2_target
-          ),
-          status: normalizeStatus(
-            raw.milestone2_status ?? raw.milestone2Status ?? raw.milestone_2Status ?? raw.m2_status ?? raw.m2Status
-          ),
-          trailingStopLoss: parseNum(
-            raw.milestone2_trailing_stop_loss ??
-            raw.milestone2_trailing_sl ??
-            raw.milestone2TrailingStopLoss ??
-            raw.milestone2TrailingSl ??
-            raw.milestone_2_trailing_stop_loss ??
-            raw.milestone_2TrailingStopLoss ??
-            raw.milestone_2TrailingSl ??
-            raw.m2TrailingStopLoss ??
-            raw.m2TrailingSl ??
-            raw.m2_trailing_sl ??
-            raw.milestone_2_trailing_sl
-          ),
-        };
-      }
+      const r2 = rawM2 && typeof rawM2 === 'object'
+        ? parseMilestoneObject(rawM2, 2)
+        : parseMilestoneFlat(raw, 2);
+      if (r2.error) return { success: false, error: r2.error };
+      m2 = r2.item;
 
-      if (rawM3 && typeof rawM3 === 'object') {
-        m3 = {
-          targetPrice: parseNum(rawM3.target_price ?? rawM3.targetPrice ?? rawM3.target ?? rawM3.price),
-          status: normalizeStatus(rawM3.status),
-          trailingStopLoss: parseNum(
-            rawM3.trailing_stop_loss ??
-            rawM3.trailingStopLoss ??
-            rawM3.trailing_sl ??
-            rawM3.trailing_stop ??
-            rawM3.trail_sl ??
-            rawM3.trail_stop ??
-            rawM3.planned_trailing_stop_loss ??
-            rawM3.planned_trailing_sl ??
-            rawM3.stop_loss_target ??
-            rawM3.sl
-          ),
-        };
-      } else {
-        m3 = {
-          targetPrice: parseNum(
-            raw.milestone3_target_price ??
-            raw.milestone3_target ??
-            raw.milestone3TargetPrice ??
-            raw.milestone3Target ??
-            raw.milestone_3_target_price ??
-            raw.milestone_3_target ??
-            raw.milestone_3TargetPrice ??
-            raw.milestone_3Target ??
-            raw.m3TargetPrice ??
-            raw.m3Target ??
-            raw.m3_target
-          ),
-          status: normalizeStatus(
-            raw.milestone3_status ?? raw.milestone3Status ?? raw.milestone_3Status ?? raw.m3_status ?? raw.m3Status
-          ),
-          trailingStopLoss: parseNum(
-            raw.milestone3_trailing_stop_loss ??
-            raw.milestone3_trailing_sl ??
-            raw.milestone3TrailingStopLoss ??
-            raw.milestone3TrailingSl ??
-            raw.milestone_3_trailing_stop_loss ??
-            raw.milestone_3TrailingStopLoss ??
-            raw.milestone_3TrailingSl ??
-            raw.m3TrailingStopLoss ??
-            raw.m3TrailingSl ??
-            raw.m3_trailing_sl ??
-            raw.milestone_3_trailing_sl
-          ),
-        };
-      }
+      const r3 = rawM3 && typeof rawM3 === 'object'
+        ? parseMilestoneObject(rawM3, 3)
+        : parseMilestoneFlat(raw, 3);
+      if (r3.error) return { success: false, error: r3.error };
+      m3 = r3.item;
     }
 
     // Intelligent fallback: if any milestone's trailing stop-loss is null,
@@ -438,12 +583,15 @@ export function parseAndValidateGeminiJson(input: string | Record<string, unknow
       const extractedStops = extractTrailingStopsFromNotes(notes);
       if (m1.trailingStopLoss === null && extractedStops.m1 !== null) {
         m1.trailingStopLoss = extractedStops.m1;
+        m1.trailingStopLossTrigger = extractedStops.m1;
       }
       if (m2.trailingStopLoss === null && extractedStops.m2 !== null) {
         m2.trailingStopLoss = extractedStops.m2;
+        m2.trailingStopLossTrigger = extractedStops.m2;
       }
       if (m3.trailingStopLoss === null && extractedStops.m3 !== null) {
         m3.trailingStopLoss = extractedStops.m3;
+        m3.trailingStopLossTrigger = extractedStops.m3;
       }
     }
 
@@ -461,6 +609,15 @@ export function parseAndValidateGeminiJson(input: string | Record<string, unknow
     const direction = ((raw.direction as string)?.toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG') as 'LONG' | 'SHORT';
     const entryPrice = parseNum(raw.entry_price ?? raw.entryPrice ?? raw.price);
     const initialStopLoss = parseNum(raw.initial_stop_loss ?? raw.initialStopLoss ?? raw.stop_loss ?? raw.sl);
+    const parsedExitPrice = parsePositiveField(raw.exit_price ?? raw.exitPrice, 'exit_price');
+    if (parsedExitPrice.error) return { success: false, error: parsedExitPrice.error };
+    const exitPrice = parsedExitPrice.value;
+    const parsedExitAt = parseOptionalIsoDate(raw.exit_at ?? raw.exitAt, 'exit_at');
+    if (parsedExitAt.error) return { success: false, error: parsedExitAt.error };
+    const exitAt = parsedExitAt.value;
+    const parsedEntryAt = parseOptionalIsoDate(raw.entry_at ?? raw.entryAt, 'entry_at');
+    if (parsedEntryAt.error) return { success: false, error: parsedEntryAt.error };
+    const entryAt = parsedEntryAt.value;
 
     // Quantity: from field or fallback to extracting from notes e.g. "Filled 30 shares"
     let quantity = parseNum(raw.quantity ?? raw.qty ?? raw.shares);
@@ -486,6 +643,9 @@ export function parseAndValidateGeminiJson(input: string | Record<string, unknow
           direction,
           entryPrice,
           initialStopLoss,
+          exitPrice,
+          exitAt,
+          entryAt,
           quantity,
           strategy: strategy ? String(strategy).trim() : undefined,
         }
@@ -493,7 +653,17 @@ export function parseAndValidateGeminiJson(input: string | Record<string, unknow
 
     // Validation: at least one milestone or active stop loss must be present
     const hasAnyTarget = m1.targetPrice != null || m2.targetPrice != null || m3.targetPrice != null;
-    const hasAnyStop = m1.trailingStopLoss != null || m2.trailingStopLoss != null || m3.trailingStopLoss != null || currentTrailingSL != null;
+    const hasAnyStop =
+      m1.trailingStopLoss != null ||
+      m1.trailingStopLossTrigger != null ||
+      m1.trailingStopLossLimit != null ||
+      m2.trailingStopLoss != null ||
+      m2.trailingStopLossTrigger != null ||
+      m2.trailingStopLossLimit != null ||
+      m3.trailingStopLoss != null ||
+      m3.trailingStopLossTrigger != null ||
+      m3.trailingStopLossLimit != null ||
+      currentTrailingSL != null;
 
     if (!hasAnyTarget && !hasAnyStop) {
       return {
@@ -514,6 +684,9 @@ export function parseAndValidateGeminiJson(input: string | Record<string, unknow
         direction,
         entryPrice,
         initialStopLoss,
+        exitPrice,
+        exitAt,
+        entryAt,
         quantity,
         strategy: strategy ? String(strategy).trim() : undefined,
         tradeDetails,
